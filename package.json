@@ -1,0 +1,11 @@
+{
+  "name": "pampaos",
+  "version": "0.1.0",
+  "description": "Un sistema operativo propio sobre un procesador propio, emulado en el navegador.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "start": "node tools/serve.js"
+  }
+}

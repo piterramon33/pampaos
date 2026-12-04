@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PampaOS</title>
+  <meta name="description" content="Un sistema operativo propio sobre un procesador propio, corriendo en el navegador.">
+  <link rel="stylesheet" href="web/style.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>PampaOS</h1>
+      <p class="lede">Un sistema operativo propio sobre un procesador propio. El kernel está escrito en ensamblador y se ensambla en tu navegador al cargar la página.</p>
+    </div>
+    <div class="controls">
+      <button id="btn-pause" type="button">Pausar</button>
+      <button id="btn-reset" type="button">Reiniciar</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="screen" id="screen" aria-label="Terminal de PampaOS">
+      <pre id="term" aria-live="polite"></pre>
+      <textarea id="keys" aria-label="Entrada de teclado" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+    </section>
+
+    <aside class="panel" aria-label="Estado de la máquina">
+      <h2>Máquina P32</h2>
+      <dl class="stats">
+        <div><dt>Estado</dt><dd id="st-state">—</dd></div>
+        <div><dt>Velocidad</dt><dd id="st-mips">—</dd></div>
+        <div><dt>Instrucciones</dt><dd id="st-instr">—</dd></div>
+        <div><dt>Modo</dt><dd id="st-mode">—</dd></div>
+        <div><dt>PC</dt><dd id="st-pc">—</dd></div>
+        <div><dt>Imagen</dt><dd id="st-image">—</dd></div>
+      </dl>
+      <h2>Registros</h2>
+      <div class="regs" id="regs"></div>
+      <h2>Procesos</h2>
+      <table class="procs">
+        <thead><tr><th>PID</th><th>Programa</th><th>Estado</th></tr></thead>
+        <tbody id="procs"></tbody>
+      </table>
+      <p class="note">Este panel lee la memoria de la máquina desde afuera, como un depurador.</p>
+    </aside>
+  </main>
+
+  <section class="roadmap">
+    <h2>Qué hay y qué falta</h2>
+    <p>Cada pieza se marca como hecha solo cuando funciona de verdad y tiene pruebas.</p>
+    <ul id="roadmap"></ul>
+  </section>
+
+  <script type="module" src="web/main.js"></script>
+</body>
+</html>

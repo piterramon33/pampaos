@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "pampaos", "runtimeExecutable": "node", "runtimeArgs": ["tools/serve.js", "8321"], "port": 8321 }
+  ]
+}

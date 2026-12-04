@@ -1,0 +1,79 @@
+; Rutinas compartidas por los programas de usuario.
+; Se incluye al final de cada programa.
+
+; u_puts: muestra el texto terminado en 0 que apunta r1.
+u_puts:
+    LI r0, SYS_PUTS
+    SYSCALL
+    RET
+
+; u_putc: muestra el carácter en r1.
+u_putc:
+    LI r0, SYS_PUTC
+    SYSCALL
+    RET
+
+; u_putdec: muestra r1 en decimal (r1 >= 0). Usa r0 a r5.
+u_putdec:
+    LI r2, 10
+    LI r4, 0
+u_pd_digit:
+    MOD r3, r1, r2
+    ADDI r3, r3, '0'
+    PUSH r3
+    ADDI r4, r4, 1
+    DIV r1, r1, r2
+    CMPI r1, 0
+    JNE u_pd_digit
+u_pd_out:
+    POP r1
+    LI r0, SYS_PUTC
+    SYSCALL
+    ADDI r4, r4, -1
+    CMPI r4, 0
+    JNE u_pd_out
+    RET
+
+; u_strcmp: compara los textos en r1 y r2. Devuelve 0 en r0 si son iguales.
+u_strcmp:
+    LB r3, [r1]
+    LB r4, [r2]
+    CMP r3, r4
+    JNE u_sc_ne
+    CMPI r3, 0
+    JEQ u_sc_eq
+    ADDI r1, r1, 1
+    ADDI r2, r2, 1
+    JMP u_strcmp
+u_sc_eq:
+    LI r0, 0
+    RET
+u_sc_ne:
+    LI r0, 1
+    RET
+
+; u_atoi: convierte el texto decimal en r1. Devuelve el número en r0,
+; o -1 si no empieza con un dígito.
+u_atoi:
+    LI r0, 0
+    LI r4, 10
+    LB r2, [r1]
+    CMPI r2, '0'
+    JLT u_at_bad
+    CMPI r2, '9'
+    JGT u_at_bad
+u_at_loop:
+    LB r2, [r1]
+    CMPI r2, '0'
+    JLT u_at_done
+    CMPI r2, '9'
+    JGT u_at_done
+    MUL r0, r0, r4
+    ADDI r2, r2, -48
+    ADD r0, r0, r2
+    ADDI r1, r1, 1
+    JMP u_at_loop
+u_at_bad:
+    LI r0, -1
+u_at_done:
+    RET

@@ -1,0 +1,307 @@
+// Emulador del procesador P32 (ver isa.js para el conjunto de instrucciones).
+
+import { CAUSE, CR, MMIO, SP, STATUS } from './isa.js';
+
+const FLAGS = STATUS.Z | STATUS.LT | STATUS.LTU;
+const PEND_TIMER = 1;
+const PEND_KBD = 2;
+
+class Fault {
+  set(cause, addr) {
+    this.cause = cause;
+    this.addr = addr;
+    return this;
+  }
+}
+
+export class CPU {
+  constructor({ memSize = 4 << 20, onConsole = () => {} } = {}) {
+    this.memSize = memSize;
+    this.buffer = new ArrayBuffer(memSize);
+    this.m8 = new Uint8Array(this.buffer);
+    this.m32 = new Int32Array(this.buffer);
+    this.dv = new DataView(this.buffer);
+    this.r = new Int32Array(16);
+    this.cr = new Int32Array(16);
+    this.onConsole = onConsole;
+    this._fault = new Fault();
+    this.reset();
+  }
+
+  reset() {
+    this.m8.fill(0);
+    this.r.fill(0);
+    this.cr.fill(0);
+    this.pc = 0;
+    this.status = 0; // modo kernel, interrupciones apagadas
+    this.pending = 0;
+    this.waiting = false;
+    this.halted = false;
+    this.panic = null;
+    this.cycles = 0;
+    this.instructions = 0;
+    this.timerPeriod = 0;
+    this.nextTimer = 0;
+    this.keys = [];
+  }
+
+  loadImage(bytes, addr = 0) {
+    this.m8.set(bytes, addr);
+  }
+
+  pushKey(code) {
+    this.keys.push(code & 0xff);
+    this.pending |= PEND_KBD;
+  }
+
+  // Ejecuta hasta `budget` ciclos. Devuelve los ciclos consumidos.
+  run(budget) {
+    const start = this.cycles;
+    const end = start + budget;
+    while (this.cycles < end && !this.halted) {
+      try {
+        this._loop(end);
+      } catch (e) {
+        if (!(e instanceof Fault)) throw e;
+        this._raise(e);
+      }
+    }
+    return this.cycles - start;
+  }
+
+  _raise(f) {
+    if (!(this.status & STATUS.USER)) {
+      // Una falla dentro del kernel no tiene quién la atienda.
+      this.halted = true;
+      this.panic = `falla ${f.cause} en modo kernel, pc=0x${(this.pc >>> 0).toString(16)}, dir=0x${(f.addr >>> 0).toString(16)}`;
+      return;
+    }
+    this.cr[CR.badaddr] = f.addr;
+    this._trap(f.cause, this.pc);
+  }
+
+  _trap(cause, epc) {
+    this.cr[CR.estatus] = this.status;
+    this.cr[CR.epc] = epc;
+    this.cr[CR.cause] = cause;
+    this.status &= ~(STATUS.IE | STATUS.USER);
+    this.pc = this.cr[CR.ivt];
+  }
+
+  // Traduce una dirección virtual a física y valida el acceso.
+  _phys(addr, size) {
+    let p = addr >>> 0;
+    if (this.status & STATUS.USER) {
+      if (p + size > (this.cr[CR.limit] >>> 0)) throw this._fault.set(CAUSE.MEMORY, addr);
+      p += this.cr[CR.base] >>> 0;
+    } else if (p >= MMIO.BASE) {
+      return p;
+    }
+    if (p + size > this.memSize) throw this._fault.set(CAUSE.MEMORY, addr);
+    return p;
+  }
+
+  _fetch(addr) {
+    if (addr & 3) throw this._fault.set(CAUSE.ILLEGAL, addr);
+    let p = addr >>> 0;
+    if (this.status & STATUS.USER) {
+      if (p + 4 > (this.cr[CR.limit] >>> 0)) throw this._fault.set(CAUSE.MEMORY, addr);
+      p += this.cr[CR.base] >>> 0;
+    }
+    if (p + 4 > this.memSize) throw this._fault.set(CAUSE.MEMORY, addr);
+    return this.m32[p >> 2];
+  }
+
+  _load32(addr) {
+    const p = this._phys(addr, 4);
+    if (p >= MMIO.BASE) return this._mmioRead(p);
+    return p & 3 ? this.dv.getInt32(p, true) : this.m32[p >> 2];
+  }
+
+  _store32(addr, value) {
+    const p = this._phys(addr, 4);
+    if (p >= MMIO.BASE) return this._mmioWrite(p, value);
+    if (p & 3) this.dv.setInt32(p, value, true);
+    else this.m32[p >> 2] = value;
+  }
+
+  _load8(addr) {
+    const p = this._phys(addr, 1);
+    if (p >= MMIO.BASE) return this._mmioRead(p) & 0xff;
+    return this.m8[p];
+  }
+
+  _store8(addr, value) {
+    const p = this._phys(addr, 1);
+    if (p >= MMIO.BASE) return this._mmioWrite(p, value & 0xff);
+    this.m8[p] = value;
+  }
+
+  _mmioRead(p) {
+    switch (p) {
+      case MMIO.KBD_DATA: return this.keys.length ? this.keys.shift() : -1;
+      case MMIO.KBD_PEEK: return this.keys.length ? this.keys[0] : -1;
+      case MMIO.TIMER: return this.timerPeriod;
+      default: return 0;
+    }
+  }
+
+  _mmioWrite(p, value) {
+    switch (p) {
+      case MMIO.CONSOLE:
+        this.onConsole(value & 0xff);
+        break;
+      case MMIO.TIMER:
+        this.timerPeriod = value >>> 0;
+        this.nextTimer = this.cycles + this.timerPeriod;
+        break;
+    }
+  }
+
+  _readCR(i) {
+    return i === CR.status ? this.status : this.cr[i];
+  }
+
+  _writeCR(i, v) {
+    if (i === CR.status) this.status = v;
+    else this.cr[i] = v;
+  }
+
+  _privileged() {
+    if (this.status & STATUS.USER) throw this._fault.set(CAUSE.ILLEGAL, this.pc);
+  }
+
+  _loop(end) {
+    const r = this.r;
+    while (this.cycles < end) {
+      if (this.timerPeriod && this.cycles >= this.nextTimer) {
+        this.pending |= PEND_TIMER;
+        this.nextTimer += this.timerPeriod;
+        if (this.nextTimer <= this.cycles) this.nextTimer = this.cycles + this.timerPeriod;
+      }
+      if (this.pending && (this.status & STATUS.IE)) {
+        this.waiting = false;
+        if (this.pending & PEND_TIMER) {
+          this.pending &= ~PEND_TIMER;
+          this._trap(CAUSE.TIMER, this.pc);
+        } else {
+          this.pending &= ~PEND_KBD;
+          this._trap(CAUSE.KEYBOARD, this.pc);
+        }
+      }
+      if (this.waiting) {
+        // Sin nada que hacer: el tiempo avanza de golpe hasta el próximo tic.
+        this.cycles = this.timerPeriod ? Math.min(end, this.nextTimer) : end;
+        continue;
+      }
+
+      const pc = this.pc;
+      const w = this._fetch(pc);
+      const op = w >>> 24;
+      const a = (w >>> 20) & 15;
+      const b = (w >>> 16) & 15;
+      const c = (w >>> 12) & 15;
+      let next = pc + 4;
+      this.cycles++;
+      this.instructions++;
+
+      switch (op) {
+        case 0: // HALT
+          this._privileged();
+          this.halted = true;
+          return;
+        case 1: // NOP
+          break;
+        case 2: r[a] = r[b]; break; // MOV
+        case 3: r[a] = this._fetch(next); next += 4; break; // LI
+        case 4: r[a] = r[b] + r[c]; break;
+        case 5: r[a] = r[b] - r[c]; break;
+        case 6: r[a] = Math.imul(r[b], r[c]); break;
+        case 7: // DIV
+          if (r[c] === 0) throw this._fault.set(CAUSE.DIVZERO, pc);
+          r[a] = (r[b] / r[c]) | 0;
+          break;
+        case 8: // MOD
+          if (r[c] === 0) throw this._fault.set(CAUSE.DIVZERO, pc);
+          r[a] = r[b] % r[c] | 0;
+          break;
+        case 9: r[a] = r[b] & r[c]; break;
+        case 10: r[a] = r[b] | r[c]; break;
+        case 11: r[a] = r[b] ^ r[c]; break;
+        case 12: r[a] = r[b] << (r[c] & 31); break;
+        case 13: r[a] = r[b] >>> (r[c] & 31); break;
+        case 14: r[a] = r[b] >> (r[c] & 31); break;
+        case 15: r[a] = r[b] + this._fetch(next); next += 4; break; // ADDI
+        case 16: r[a] = this._load32(r[b] + this._fetch(next)); next += 4; break; // LW
+        case 17: this._store32(r[b] + this._fetch(next), r[a]); next += 4; break; // SW
+        case 18: r[a] = this._load8(r[b] + this._fetch(next)); next += 4; break; // LB
+        case 19: this._store8(r[b] + this._fetch(next), r[a]); next += 4; break; // SB
+        case 20: this._compare(r[a], r[b]); break; // CMP
+        case 21: this._compare(r[a], this._fetch(next)); next += 4; break; // CMPI
+        case 22: next = this._fetch(next); break; // JMP
+        case 23: next = this.status & STATUS.Z ? this._fetch(next) : next + 4; break; // JEQ
+        case 24: next = this.status & STATUS.Z ? next + 4 : this._fetch(next); break; // JNE
+        case 25: next = this.status & STATUS.LT ? this._fetch(next) : next + 4; break; // JLT
+        case 26: next = this.status & STATUS.LT ? next + 4 : this._fetch(next); break; // JGE
+        case 27: next = this.status & (STATUS.LT | STATUS.Z) ? next + 4 : this._fetch(next); break; // JGT
+        case 28: next = this.status & (STATUS.LT | STATUS.Z) ? this._fetch(next) : next + 4; break; // JLE
+        case 29: next = this.status & STATUS.LTU ? this._fetch(next) : next + 4; break; // JLTU
+        case 30: next = this.status & STATUS.LTU ? next + 4 : this._fetch(next); break; // JGEU
+        case 31: { // CALL
+          const target = this._fetch(next);
+          const sp = r[SP] - 4;
+          this._store32(sp, next + 4);
+          r[SP] = sp;
+          next = target;
+          break;
+        }
+        case 32: { // CALLR
+          const sp = r[SP] - 4;
+          this._store32(sp, next);
+          r[SP] = sp;
+          next = r[a];
+          break;
+        }
+        case 33: // RET
+          next = this._load32(r[SP]);
+          r[SP] += 4;
+          break;
+        case 34: next = r[a]; break; // JR
+        case 35: { // PUSH
+          const sp = r[SP] - 4;
+          this._store32(sp, r[a]);
+          r[SP] = sp;
+          break;
+        }
+        case 36: { // POP
+          const v = this._load32(r[SP]);
+          r[SP] += 4;
+          r[a] = v;
+          break;
+        }
+        case 37: // SYSCALL
+          this._trap(CAUSE.SYSCALL, next);
+          continue;
+        case 38: // IRET
+          this._privileged();
+          this.status = this.cr[CR.estatus];
+          this.pc = this.cr[CR.epc];
+          continue;
+        case 39: this._privileged(); r[a] = this._readCR(b); break; // MFC
+        case 40: this._privileged(); this._writeCR(b, r[a]); break; // MTC
+        case 41: this.waiting = true; break; // WFI
+        default:
+          throw this._fault.set(CAUSE.ILLEGAL, pc);
+      }
+      this.pc = next;
+    }
+  }
+
+  _compare(x, y) {
+    let f = 0;
+    if (x === y) f |= STATUS.Z;
+    if (x < y) f |= STATUS.LT;
+    if ((x >>> 0) < (y >>> 0)) f |= STATUS.LTU;
+    this.status = (this.status & ~FLAGS) | f;
+  }
+}

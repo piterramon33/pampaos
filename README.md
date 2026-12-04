@@ -1,0 +1,80 @@
+# PampaOS
+
+Un sistema operativo propio sobre un procesador propio, corriendo en el navegador.
+
+Nada de esto usa Linux, x86 ni librerías de terceros. El procesador (P32) está definido y emulado en este repositorio, el ensamblador también, y el kernel está escrito en ese ensamblador. La página ensambla el kernel al cargar y lo arranca.
+
+## Probarlo
+
+Hace falta Node 20 o más nuevo. No hay dependencias que instalar.
+
+```
+npm start        # abre http://localhost:8321
+npm test         # corre las pruebas
+```
+
+En la terminal de PampaOS: `ayuda`, `ps`, `mem`, `tics`, `hola`, `primos`, `bg contar`, `crash`, `matar 2`. Ctrl+C corta el programa en primer plano.
+
+Como es un sitio estático, se puede publicar tal cual en cualquier hosting (GitHub Pages, Hostinger, etc.).
+
+## Qué hay hoy
+
+| Pieza | Estado | Dónde | Notas |
+|---|---|---|---|
+| Emulador de CPU | Hecho | `src/cpu.js`, `src/isa.js` | 32 bits, 16 registros, 42 instrucciones, modo kernel y usuario, interrupciones, protección de memoria por base y límite |
+| Ensamblador | Hecho | `src/asm.js` | Dos pasadas, etiquetas, expresiones, directivas de datos, errores con número de línea |
+| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 12 llamadas al sistema, manejo de fallas |
+| Planificador de procesos | Hecho | `os/kernel.asm` (`schedule`) | Round-robin con desalojo por temporizador, proceso idle, bloqueo por teclado y por espera |
+| Asignador de memoria | Hecho | `os/kernel.asm` (`kmalloc`, `kfree`) | First-fit con lista de libres ordenada y fusión de bloques contiguos |
+| Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas en primer y segundo plano. Falta: tuberías, redirección, variables, guiones |
+| Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado y temporizador. Falta: disco, pantalla gráfica, red |
+| Sistema de archivos | Pendiente | | Hoy los programas viajan dentro de la imagen del kernel |
+| Lenguaje y compilador | Pendiente | | Va a generar código para P32 |
+| Gestor de ventanas y kit de interfaz | Pendiente | | Necesita la pantalla gráfica |
+| Editor de texto e IDE | Pendiente | | |
+| Control de versiones | Pendiente | | |
+| Gestor de paquetes | Pendiente | | |
+| Base de datos | Pendiente | | |
+| Protocolo de red, servidor web y navegador | Pendiente | | Van a funcionar dentro de una red simulada entre máquinas P32; un sitio estático no puede abrir puertos reales |
+| Cifrado y blockchain | Pendiente | | Van a ser educativos: no sirven para proteger secretos ni dinero reales |
+| Motor de videojuegos | Pendiente | | |
+| Hipervisor | Pendiente | | Varias máquinas P32 invitadas dentro de una anfitriona |
+
+Una pieza figura como hecha solo si funciona de verdad y tiene pruebas en `test/`.
+
+## Cómo está armado
+
+```
+src/isa.js       conjunto de instrucciones de P32 (lo comparten emulador y ensamblador)
+src/cpu.js       emulador
+src/asm.js       ensamblador
+src/build.js     arma la imagen: kernel + programas de usuario
+os/kernel.asm    kernel
+os/lib/          números de llamadas al sistema y rutinas comunes de los programas
+os/programs/     shell y programas de ejemplo
+web/, index.html página con la terminal y el panel de la máquina
+test/            pruebas (node --test)
+```
+
+### El procesador P32
+
+- 16 registros de 32 bits (`r0` a `r15`; `r14` es el puntero de pila).
+- Instrucciones de una palabra, con una segunda palabra cuando llevan un inmediato o una dirección.
+- Dos modos. En modo usuario toda dirección se suma a `base` y se compara con `limit`: un proceso ve su memoria desde 0 y no puede salir de ella. Las instrucciones que tocan registros de control son privilegiadas.
+- Trampas por llamada al sistema, temporizador, teclado y fallas (instrucción ilegal, memoria, división por cero).
+- Dispositivos mapeados en memoria a partir de `0xFFFF0000`, solo accesibles desde el kernel.
+
+### El kernel
+
+- Cada proceso recibe 16 KB propios, pedidos al asignador del kernel y puestos en cero antes de usarse.
+- El temporizador interrumpe cada 20.000 ciclos y el planificador pasa al siguiente proceso listo.
+- Una llamada que no puede completarse (leer una tecla, esperar a otro proceso) bloquea al proceso y se repite cuando lo despiertan.
+- Si un proceso comete una falla, el kernel lo termina, avisa por consola y el resto sigue andando.
+- El kernel corre con interrupciones apagadas; una falla dentro del kernel detiene la máquina con un mensaje.
+
+## Límites conocidos
+
+- El emulador rinde unos 14 millones de instrucciones por segundo en Node. Alcanza para lo que hay; para la parte gráfica va a hacer falta optimizarlo.
+- Hasta 8 procesos a la vez, de 16 KB cada uno.
+- La consola solo maneja ASCII.
+- Ctrl+C solo se reconoce si es la primera tecla pendiente en la cola.
