@@ -86,6 +86,18 @@ test('Ctrl+C corta el programa en primer plano', async () => {
   assert.match(m.until((s) => s.endsWith('pampa> ')), /\^C/);
 });
 
+test('Ctrl+C funciona aunque haya teclas sin leer', async () => {
+  const m = await boot();
+  m.mark = m.out.length;
+  for (const ch of 'bucle\n') m.cpu.pushKey(ch.charCodeAt(0));
+  m.cpu.run(500_000);
+  m.cpu.pushKey('x'.charCodeAt(0));
+  m.cpu.run(100_000);
+  m.cpu.pushKey(3);
+  // La shell vuelve y recién entonces lee la tecla que había quedado.
+  assert.match(m.until((s) => s.endsWith('pampa> x')), /\^C/);
+});
+
 test('no se puede terminar a idle ni a la shell', async () => {
   const m = await boot();
   assert.match(m.command('matar 0'), /no se pudo/);

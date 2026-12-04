@@ -50,7 +50,10 @@ export class CPU {
   }
 
   pushKey(code) {
-    this.keys.push(code & 0xff);
+    // Ctrl+C (código 3) se adelanta a las teclas pendientes para que el
+    // kernel pueda cortar un programa aunque haya otras sin leer.
+    if (code === 3) this.keys.unshift(3);
+    else this.keys.push(code & 0xff);
     this.pending |= PEND_KBD;
   }
 

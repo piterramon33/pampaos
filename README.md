@@ -74,7 +74,7 @@ test/            pruebas (node --test)
 
 ## Límites conocidos
 
-- El emulador rinde unos 14 millones de instrucciones por segundo en Node. Alcanza para lo que hay; para la parte gráfica va a hacer falta optimizarlo.
+- El emulador rinde entre 14 y 16 millones de instrucciones por segundo (medido en Node y en el navegador). Alcanza para lo que hay; para la parte gráfica va a hacer falta optimizarlo.
 - Hasta 8 procesos a la vez, de 16 KB cada uno.
 - La consola solo maneja ASCII.
-- Ctrl+C solo se reconoce si es la primera tecla pendiente en la cola.
+- Con la pestaña del navegador oculta, la máquina queda en pausa.
