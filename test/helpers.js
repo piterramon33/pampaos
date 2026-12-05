@@ -1,16 +1,23 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { buildSystem } from '../src/build.js';
+import { buildSystem, installPrograms, makeDisk } from '../src/build.js';
 import { CPU } from '../src/cpu.js';
 
 const root = new URL('..', import.meta.url);
 export const read = (path) => readFile(fileURLToPath(new URL(path, root)), 'utf8');
 
 // Arranca una máquina completa y da utilidades para manejarla desde una prueba.
-export async function boot(options) {
+// options.extra agrega programas; options.disk reutiliza un disco ya usado
+// (como al reiniciar la máquina) en vez de crear uno nuevo.
+// options.prepare(disco) permite dejar archivos en el disco antes de arrancar
+// (después no: el kernel trabaja con su copia de la tabla y del directorio).
+export async function boot({ disk, prepare, ...options } = {}) {
   const system = await buildSystem(read, options);
   const m = { out: '', system };
+  m.disk = disk ? installPrograms(disk, system.programs) : makeDisk(system.programs);
+  if (prepare) prepare(m.disk);
   m.cpu = new CPU({ onConsole: (c) => { m.out += String.fromCharCode(c); } });
+  m.cpu.attachDisk(m.disk);
   m.cpu.loadImage(system.image);
 
   // Corre hasta que la salida nueva cumpla la condición.

@@ -15,6 +15,8 @@ npm test         # corre las pruebas
 
 En la terminal de PampaOS: `ayuda`, `ps`, `mem`, `tics`, `hola`, `primos`, `bg contar`, `crash`, `matar 2`. Ctrl+C corta el programa en primer plano.
 
+Archivos: `ls`, `escribir nota hola mundo`, `cat nota`, `cp nota copia`, `rm nota`, `df`. Lo que guardes sigue ahí al recargar la página: el disco se guarda en tu navegador.
+
 Como es un sitio estático, se puede publicar tal cual en cualquier hosting (GitHub Pages, Hostinger, etc.).
 
 ## Qué hay hoy
@@ -23,12 +25,12 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 |---|---|---|---|
 | Emulador de CPU | Hecho | `src/cpu.js`, `src/isa.js` | 32 bits, 16 registros, 42 instrucciones, modo kernel y usuario, interrupciones, protección de memoria por base y límite |
 | Ensamblador | Hecho | `src/asm.js` | Dos pasadas, etiquetas, expresiones, directivas de datos, errores con número de línea |
-| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 12 llamadas al sistema, manejo de fallas |
+| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 19 llamadas al sistema, manejo de fallas, carga de programas desde el disco |
 | Planificador de procesos | Hecho | `os/kernel.asm` (`schedule`) | Round-robin con desalojo por temporizador, proceso idle, bloqueo por teclado y por espera |
 | Asignador de memoria | Hecho | `os/kernel.asm` (`kmalloc`, `kfree`) | First-fit con lista de libres ordenada y fusión de bloques contiguos |
-| Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas en primer y segundo plano. Falta: tuberías, redirección, variables, guiones |
-| Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado y temporizador. Falta: disco, pantalla gráfica, red |
-| Sistema de archivos | Pendiente | | Hoy los programas viajan dentro de la imagen del kernel |
+| Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas con argumentos en primer y segundo plano. Falta: tuberías, redirección, variables, guiones |
+| Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado, temporizador y disco de 1 MB. Falta: pantalla gráfica, red |
+| Sistema de archivos | En parte | `os/kernel.asm`, `src/pfs.js` | PFS: archivos con nombre en un disco persistente; abrir, leer, escribir, borrar, listar. Falta: carpetas, agregar al final de un archivo, permisos, fechas |
 | Lenguaje y compilador | Pendiente | | Va a generar código para P32 |
 | Gestor de ventanas y kit de interfaz | Pendiente | | Necesita la pantalla gráfica |
 | Editor de texto e IDE | Pendiente | | |
@@ -48,10 +50,11 @@ Una pieza figura como hecha solo si funciona de verdad y tiene pruebas en `test/
 src/isa.js       conjunto de instrucciones de P32 (lo comparten emulador y ensamblador)
 src/cpu.js       emulador
 src/asm.js       ensamblador
-src/build.js     arma la imagen: kernel + programas de usuario
+src/pfs.js       el sistema de archivos visto desde afuera: crea el disco e instala los programas
+src/build.js     ensambla el kernel y los programas, y arma el disco
 os/kernel.asm    kernel
 os/lib/          números de llamadas al sistema y rutinas comunes de los programas
-os/programs/     shell y programas de ejemplo
+os/programs/     shell, utilidades de archivos y programas de ejemplo
 web/, index.html página con la terminal y el panel de la máquina
 test/            pruebas (node --test)
 ```
@@ -72,8 +75,20 @@ test/            pruebas (node --test)
 - Si un proceso comete una falla, el kernel lo termina, avisa por consola y el resto sigue andando.
 - El kernel corre con interrupciones apagadas; una falla dentro del kernel detiene la máquina con un mensaje.
 
+### El disco y el sistema de archivos PFS
+
+- El disco es un dispositivo de la máquina: el kernel le pide leer o escribir un sector de 512 bytes por vez.
+- Sector 0: superbloque. Sectores 1 a 16: tabla de asignación, que encadena los sectores de cada archivo. Sectores 17 a 20: directorio de 64 entradas (nombre de hasta 19 caracteres, tamaño, primer sector). El resto son datos.
+- El kernel ya no lleva los programas adentro: `sh`, `ls` y los demás son archivos del disco y se cargan de ahí al ejecutarlos.
+- Al terminar un proceso, el kernel cierra los archivos que haya dejado abiertos. Un archivo abierto no se puede borrar ni reemplazar.
+- La página guarda el disco en el navegador (IndexedDB) y reinstala los programas del sistema en cada arranque.
+
 ## Límites conocidos
 
+- El sistema de archivos es plano (sin carpetas), con hasta 64 archivos y 1 MB en total. Escribir un archivo lo reemplaza entero.
+- Hasta 8 archivos abiertos a la vez entre todos los procesos, y programas de hasta 12 KB.
+- Si se cierra la página mientras un programa está escribiendo un archivo, ese archivo puede quedar incompleto.
+- Dos pestañas abiertas a la vez comparten el mismo disco guardado: queda lo de la última que guardó.
 - El emulador rinde entre 14 y 16 millones de instrucciones por segundo (medido en Node y en el navegador). Alcanza para lo que hay; para la parte gráfica va a hacer falta optimizarlo.
 - Hasta 8 procesos a la vez, de 16 KB cada uno.
 - La consola solo maneja ASCII.

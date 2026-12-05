@@ -1,8 +1,9 @@
 // Interfaz web: ensambla el sistema, crea la máquina y conecta la terminal.
 
-import { buildSystem } from '../src/build.js';
+import { buildSystem, installPrograms, makeDisk, SOURCES } from '../src/build.js';
 import { CPU } from '../src/cpu.js';
 import { STATUS } from '../src/isa.js';
+import * as pfs from '../src/pfs.js';
 
 const $ = (id) => document.getElementById(id);
 const term = $('term');
@@ -41,16 +42,113 @@ const cpu = new CPU({ onConsole: putChar });
 let system = null;
 let paused = false;
 
-async function start() {
-  const read = async (path) => {
-    const res = await fetch(path);
+// --- Disco ----------------------------------------------------------------
+//
+// El disco de la máquina se guarda en el navegador (IndexedDB), así los
+// archivos siguen ahí al volver a la página. Si el navegador no lo permite,
+// el disco vive solo en memoria y se avisa.
+
+const DB_NAME = 'pampaos';
+const DB_STORE = 'disco';
+let disk = null;
+let persistent = true;
+let diskDirty = false;
+let lastSave = 0;
+
+function notify(message) {
+  $('notice').textContent = message;
+  $('notice').hidden = !message;
+}
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(DB_STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbRequest(mode, make) {
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(DB_STORE, mode);
+      const req = make(tx.objectStore(DB_STORE));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = tx.onabort = () => reject(tx.error ?? req.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+function saveDisk() {
+  diskDirty = false;
+  lastSave = performance.now();
+  if (!persistent) return;
+  dbRequest('readwrite', (store) => store.put(disk, 'principal')).catch(() => {
+    persistent = false;
+    notify('No se pudo guardar el disco en este navegador: los archivos se pierden al cerrar la página.');
+  });
+}
+
+// Deja listo el disco: el guardado si sirve, o uno nuevo.
+async function loadDisk() {
+  let stored = null;
+  try {
+    stored = await dbRequest('readonly', (store) => store.get('principal'));
+  } catch {
+    persistent = false;
+    notify('Este navegador no deja guardar el disco: los archivos se pierden al cerrar la página.');
+  }
+  if (stored instanceof Uint8Array && pfs.isValid(stored)) {
+    // Los programas del sistema se reinstalan en cada arranque. Se hace sobre
+    // una copia: si no entran, el disco guardado queda como estaba.
+    try {
+      disk = installPrograms(stored.slice(), system.programs);
+    } catch {
+      disk = stored;
+      notify('No se pudieron actualizar los programas del sistema en el disco guardado (está lleno o dañado). Borrá archivos o usá "Formatear disco".');
+    }
+  } else {
+    if (stored) notify('El disco guardado era de una versión anterior y se formateó de nuevo.');
+    disk = makeDisk(system.programs);
+  }
+  cpu.attachDisk(disk);
+  saveDisk();
+}
+
+cpu.onDiskWrite = () => { diskDirty = true; };
+
+// Guarda solo cuando el kernel no está a mitad de una operación de disco.
+function saveIfNeeded(now, force) {
+  if (!diskDirty || (!force && now - lastSave < 400)) return;
+  for (let i = 0; i < 100 && !cpu.diskSettled; i++) cpu.run(1000);
+  if (cpu.diskSettled) saveDisk();
+}
+
+addEventListener('pagehide', () => saveIfNeeded(0, true));
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveIfNeeded(0, true);
+});
+
+function fetchText(path) {
+  return fetch(path).then((res) => {
     if (!res.ok) throw new Error(`no se pudo leer ${path} (${res.status})`);
     return res.text();
-  };
+  });
+}
+
+async function start() {
+  // Pide todos los fuentes a la vez en lugar de uno atrás de otro.
+  const cache = new Map(SOURCES.map((path) => [path, fetchText(path)]));
+  const read = (path) => cache.get(path) ?? fetchText(path);
   const t0 = performance.now();
   system = await buildSystem(read);
   const ms = performance.now() - t0;
   $('st-image').textContent = `${system.image.length} bytes, ${ms.toFixed(0)} ms`;
+  await loadDisk();
   reset();
   requestAnimationFrame(frame);
 }
@@ -85,6 +183,7 @@ function frame(now) {
     lastTime = now;
     renderPanel();
   }
+  saveIfNeeded(now, false);
   render();
   requestAnimationFrame(frame);
 }
@@ -104,11 +203,9 @@ for (let i = 0; i < 16; i++) {
   regCells.push(value);
 }
 
-const P_SIZE = 96, P_STATE = 0, P_NAME = 84, NPROC = 8;
-
 function readString(addr) {
   let s = '';
-  for (let a = addr; cpu.m8[a] && s.length < 16; a++) s += String.fromCharCode(cpu.m8[a]);
+  for (let a = addr; cpu.m8[a] && s.length < 20; a++) s += String.fromCharCode(cpu.m8[a]);
   return s;
 }
 
@@ -120,8 +217,12 @@ function renderPanel() {
   $('st-pc').textContent = hex(cpu.pc);
   regCells.forEach((cell, i) => { cell.textContent = hex(cpu.r[i]); });
 
+  const kb = Math.floor(pfs.freeSectors(disk) / 2);
+  $('st-disk').textContent = `${kb} KB libres${persistent ? '' : ' (sin guardar)'}`;
+
+  // La forma de la tabla de procesos sale de los símbolos del kernel.
   const rows = [];
-  const table = system.symbols.proc_table;
+  const { proc_table: table, P_SIZE, P_STATE, P_NAME, NPROC } = system.symbols;
   const current = cpu.dv.getInt32(system.symbols.cur_pcb, true);
   for (let pid = 0; pid < NPROC; pid++) {
     const pcb = table + pid * P_SIZE;
@@ -129,7 +230,7 @@ function renderPanel() {
     if (state === 0) continue;
     const tr = document.createElement('tr');
     const label = pcb === current ? 'en CPU' : state === 1 ? 'listo' : 'bloqueado';
-    for (const v of [pid, readString(cpu.dv.getInt32(pcb + P_NAME, true)), label]) {
+    for (const v of [pid, readString(pcb + P_NAME), label]) {
       const td = document.createElement('td');
       td.textContent = v;
       tr.append(td);
@@ -174,6 +275,28 @@ $('btn-reset').addEventListener('click', () => {
   keys.focus({ preventScroll: true });
 });
 
+// Formatear pide un segundo clic para confirmar: borra los archivos del usuario.
+let formatArmed = 0;
+$('btn-format').addEventListener('click', () => {
+  const btn = $('btn-format');
+  if (!system) return;
+  if (!formatArmed) {
+    btn.textContent = '¿Borrar tus archivos? Confirmar';
+    formatArmed = setTimeout(() => { formatArmed = 0; btn.textContent = 'Formatear disco'; }, 4000);
+    return;
+  }
+  clearTimeout(formatArmed);
+  formatArmed = 0;
+  btn.textContent = 'Formatear disco';
+  disk = makeDisk(system.programs);
+  cpu.attachDisk(disk);
+  saveDisk();
+  if (persistent) notify('');
+  frame.reported = false;
+  reset();
+  keys.focus({ preventScroll: true });
+});
+
 // --- Hoja de ruta ---------------------------------------------------------
 
 const ROADMAP = [
@@ -182,9 +305,9 @@ const ROADMAP = [
   ['done', 'Kernel en ensamblador'],
   ['done', 'Planificador de procesos'],
   ['done', 'Asignador de memoria'],
-  ['partial', 'Shell (comandos básicos)'],
-  ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador)'],
-  ['pending', 'Sistema de archivos'],
+  ['partial', 'Shell (comandos y argumentos; sin tuberías)'],
+  ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco)'],
+  ['partial', 'Sistema de archivos (sin carpetas todavía)'],
   ['pending', 'Lenguaje y compilador'],
   ['pending', 'Gestor de ventanas'],
   ['pending', 'Kit de interfaz gráfica'],

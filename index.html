@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PampaOS</title>
   <meta name="description" content="Un sistema operativo propio sobre un procesador propio, corriendo en el navegador.">
-  <link rel="stylesheet" href="web/style.css">
+  <link rel="stylesheet" href="web/style.css?v=2">
 </head>
 <body>
   <header class="top">
@@ -16,8 +16,11 @@
     <div class="controls">
       <button id="btn-pause" type="button">Pausar</button>
       <button id="btn-reset" type="button">Reiniciar</button>
+      <button id="btn-format" type="button">Formatear disco</button>
     </div>
   </header>
+
+  <p class="notice" id="notice" role="status" hidden></p>
 
   <main class="layout">
     <section class="screen" id="screen" aria-label="Terminal de PampaOS">
@@ -34,6 +37,7 @@
         <div><dt>Modo</dt><dd id="st-mode">—</dd></div>
         <div><dt>PC</dt><dd id="st-pc">—</dd></div>
         <div><dt>Imagen</dt><dd id="st-image">—</dd></div>
+        <div><dt>Disco</dt><dd id="st-disk">—</dd></div>
       </dl>
       <h2>Registros</h2>
       <div class="regs" id="regs"></div>
@@ -52,6 +56,13 @@
     <ul id="roadmap"></ul>
   </section>
 
-  <script type="module" src="web/main.js"></script>
+  <script type="module">
+    // Antes de arrancar, pregunta al servidor si cambió algún módulo. Así un
+    // navegador que tenía guardada una versión vieja no mezcla piezas de dos
+    // versiones distintas.
+    const modules = ['web/main.js', 'src/build.js', 'src/cpu.js', 'src/isa.js', 'src/asm.js', 'src/pfs.js'];
+    await Promise.allSettled(modules.map((url) => fetch(url, { cache: 'no-cache' })));
+    await import('./web/main.js');
+  </script>
 </body>
 </html>

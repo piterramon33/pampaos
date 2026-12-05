@@ -1,15 +1,26 @@
-// Arma la imagen de arranque: el kernel seguido de los programas de usuario.
+// Arma el sistema: la imagen del kernel y los programas que van al disco.
 //
-// Todavía no hay disco, así que los programas viajan dentro de la imagen del
-// kernel. Cada uno se ensambla por separado con origen 0 (cada proceso ve su
-// propia memoria desde la dirección 0) y se agrega a una tabla que el kernel
-// recorre para crear procesos.
+// El kernel se carga en la dirección 0 de la memoria. Los programas se
+// ensamblan por separado con origen 0 (cada proceso ve su propia memoria
+// desde la dirección 0) y se guardan como archivos en el disco PFS, de donde
+// el kernel los carga.
 
 import { assemble } from './asm.js';
+import * as pfs from './pfs.js';
 
-export const PROGRAMS = ['idle', 'sh', 'hola', 'contar', 'primos', 'crash', 'bucle'];
+export const PROGRAMS = [
+  'idle', 'sh',
+  'ls', 'cat', 'escribir', 'cp', 'rm', 'df',
+  'hola', 'contar', 'primos', 'crash', 'bucle',
+];
 
-// El proceso tiene 16 KB; se reservan 4 KB para la pila.
+// Archivos fuente que hacen falta para armar el sistema.
+export const SOURCES = [
+  'os/kernel.asm', 'os/lib/sys.inc', 'os/lib/ulib.inc',
+  ...PROGRAMS.map((name) => `os/programs/${name}.asm`),
+];
+
+// El kernel no carga programas más grandes que esto (PROG_MAX en kernel.asm).
 const MAX_PROGRAM_SIZE = 0x3000;
 
 // Reemplaza cada `.include "ruta"` por el contenido del archivo.
@@ -24,9 +35,9 @@ async function expand(path, read, stack = []) {
   return out.join('\n');
 }
 
-function assembleNamed(name, source, options) {
+function assembleNamed(name, source) {
   try {
-    return assemble(source, options);
+    return assemble(source);
   } catch (e) {
     e.message = `${name}: ${e.message}`;
     throw e;
@@ -35,30 +46,37 @@ function assembleNamed(name, source, options) {
 
 // read(ruta) devuelve el texto de un archivo del proyecto.
 // extra permite agregar programas desde código fuente: { nombre: fuente }.
+// Devuelve { image, symbols, programs }: la imagen del kernel, sus símbolos
+// y los programas ensamblados como { nombre: bytes }.
 export async function buildSystem(read, { extra = {} } = {}) {
   const sources = {};
   for (const name of PROGRAMS) sources[name] = await expand(`os/programs/${name}.asm`, read);
-  Object.assign(sources, extra);
+  for (const [name, source] of Object.entries(extra)) {
+    sources[name] = await expand(`extra:${name}`, async (p) => (p === `extra:${name}` ? source : read(p)));
+  }
 
   const programs = {};
-  const table = ['', '; --- tabla de programas (generada por build.js) ---', '    .align 4', 'prog_table:'];
-  const blobs = [];
-  Object.entries(sources).forEach(([name, source], i) => {
+  for (const [name, source] of Object.entries(sources)) {
     const { bytes } = assembleNamed(name, source);
     if (bytes.length > MAX_PROGRAM_SIZE) {
       throw new Error(`${name}: ocupa ${bytes.length} bytes y el máximo es ${MAX_PROGRAM_SIZE}`);
     }
-    programs[name] = bytes.length;
-    table.push(`    .word prog_name_${i}, prog_start_${i}, prog_end_${i}`);
-    blobs.push(`prog_name_${i}: .asciz "${name}"`, '    .align 4', `prog_start_${i}:`);
-    for (let k = 0; k < bytes.length; k += 16) {
-      blobs.push(`    .byte ${Array.from(bytes.subarray(k, k + 16)).join(',')}`);
-    }
-    blobs.push(`prog_end_${i}:`);
-  });
-  table.push('    .word 0', ...blobs, '    .align 4', 'kernel_end:');
+    programs[name] = bytes;
+  }
 
-  const kernelSource = (await expand('os/kernel.asm', read)) + '\n' + table.join('\n') + '\n';
-  const { bytes: image, symbols } = assembleNamed('kernel', kernelSource);
+  const { bytes: image, symbols } = assembleNamed('kernel', await expand('os/kernel.asm', read));
   return { image, symbols, programs };
+}
+
+// Copia los programas del sistema al disco, reemplazando los que ya estén.
+// Se hace en cada arranque: así el disco de un visitante recibe las versiones
+// nuevas y borrar `sh` no deja la máquina inservible.
+export function installPrograms(disk, programs) {
+  for (const [name, bytes] of Object.entries(programs)) pfs.write(disk, name, bytes);
+  return disk;
+}
+
+// Crea un disco nuevo con los programas del sistema.
+export function makeDisk(programs) {
+  return installPrograms(pfs.format(), programs);
 }

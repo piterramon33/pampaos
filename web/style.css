@@ -25,7 +25,16 @@ h2 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacin
 
 .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap; margin-bottom: 20px; }
 .lede { margin: 6px 0 0; color: var(--muted); max-width: 62ch; }
-.controls { display: flex; gap: 8px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.notice {
+  margin: 0 0 16px;
+  padding: 9px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 14px;
+}
 
 button {
   font: inherit;

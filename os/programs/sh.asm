@@ -51,22 +51,10 @@ line_done:
     CMPI r9, 0
     JEQ prompt
 
-    ; Corta la linea en el primer espacio: r8 = comando, r10 = argumento.
-    MOV r10, r8
-split:
-    LB r2, [r10]
-    CMPI r2, 0
-    JEQ dispatch
-    CMPI r2, ' '
-    JEQ split_cut
-    ADDI r10, r10, 1
-    JMP split
-split_cut:
-    LI r2, 0
-    SB r2, [r10]
-    ADDI r10, r10, 1
-
-dispatch:
+    ; Corta la linea en el primer espacio: r8 = comando, r10 = argumentos.
+    MOV r1, r8
+    CALL u_split
+    MOV r10, r0
     MOV r1, r8
     LI r2, c_ayuda
     CALL u_strcmp
@@ -98,8 +86,10 @@ dispatch:
     CMPI r0, 0
     JEQ do_matar
 
-    ; No es un comando interno: se ejecuta como programa en primer plano.
+    ; No es un comando interno: se busca en el disco un programa con ese
+    ; nombre y se ejecuta en primer plano con el resto de la linea.
     MOV r1, r8
+    MOV r2, r10
     LI r0, SYS_SPAWN
     SYSCALL
     CMPI r0, 0
@@ -143,6 +133,9 @@ do_tics:
     JMP prompt
 
 do_bg:
+    MOV r1, r10               ; "NOMBRE argumentos"
+    CALL u_split
+    MOV r2, r0
     MOV r1, r10
     LI r0, SYS_SPAWN
     SYSCALL
@@ -194,7 +187,14 @@ s_help:
     .ascii "  tics        tics del temporizador\n"
     .ascii "  bg NOMBRE   ejecuta un programa en segundo plano\n"
     .ascii "  matar PID   termina un proceso\n"
-    .ascii "Programas: hola, contar, primos, crash, bucle\n"
+    .ascii "Cualquier otra palabra ejecuta el programa del disco con ese nombre:\n"
+    .ascii "  ls                 archivos del disco\n"
+    .ascii "  cat ARCHIVO        muestra un archivo\n"
+    .ascii "  escribir ARCHIVO TEXTO\n"
+    .ascii "  cp ORIGEN DESTINO  copia un archivo\n"
+    .ascii "  rm ARCHIVO         borra un archivo\n"
+    .ascii "  df                 espacio libre en el disco\n"
+    .ascii "  hola, contar, primos, crash, bucle\n"
     .asciz "Ctrl+C corta el programa en primer plano.\n"
 
 linebuf: .space 64

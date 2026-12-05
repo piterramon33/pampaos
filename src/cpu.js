@@ -1,6 +1,6 @@
 // Emulador del procesador P32 (ver isa.js para el conjunto de instrucciones).
 
-import { CAUSE, CR, MMIO, SP, STATUS } from './isa.js';
+import { CAUSE, CR, MMIO, SECTOR_SIZE, SP, STATUS } from './isa.js';
 
 const FLAGS = STATUS.Z | STATUS.LT | STATUS.LTU;
 const PEND_TIMER = 1;
@@ -24,8 +24,21 @@ export class CPU {
     this.r = new Int32Array(16);
     this.cr = new Int32Array(16);
     this.onConsole = onConsole;
+    this.disk = null;            // Uint8Array con el contenido del disco
+    this.onDiskWrite = () => {}; // aviso al anfitrión de que el disco cambió
     this._fault = new Fault();
     this.reset();
+  }
+
+  // Conecta un disco. Sobrevive a reset(), como un disco real a un reinicio.
+  attachDisk(bytes) {
+    this.disk = bytes;
+  }
+
+  // El disco está en un estado coherente solo fuera del kernel: una tanda de
+  // run() puede terminar en medio de una llamada al sistema.
+  get diskSettled() {
+    return this.halted || this.waiting || (this.status & STATUS.USER) !== 0;
   }
 
   reset() {
@@ -43,6 +56,29 @@ export class CPU {
     this.timerPeriod = 0;
     this.nextTimer = 0;
     this.keys = [];
+    this.diskSector = 0;
+    this.diskAddr = 0;
+    this.diskStatus = 0;
+  }
+
+  // Ejecuta un comando de disco. Nunca lanza: un pedido inválido deja
+  // DISK_STATUS en 1 para que el kernel lo vea.
+  _diskCommand(cmd) {
+    const disk = this.disk;
+    const sector = this.diskSector >>> 0;
+    const addr = this.diskAddr >>> 0;
+    this.diskStatus = 1;
+    if (!disk || (cmd !== 1 && cmd !== 2)) return;
+    if (sector >= Math.floor(disk.length / SECTOR_SIZE)) return;
+    if (addr + SECTOR_SIZE > this.memSize) return;
+    const at = sector * SECTOR_SIZE;
+    if (cmd === 1) {
+      this.m8.set(disk.subarray(at, at + SECTOR_SIZE), addr);
+    } else {
+      disk.set(this.m8.subarray(addr, addr + SECTOR_SIZE), at);
+      this.onDiskWrite(sector);
+    }
+    this.diskStatus = 0;
   }
 
   loadImage(bytes, addr = 0) {
@@ -145,6 +181,8 @@ export class CPU {
       case MMIO.KBD_DATA: return this.keys.length ? this.keys.shift() : -1;
       case MMIO.KBD_PEEK: return this.keys.length ? this.keys[0] : -1;
       case MMIO.TIMER: return this.timerPeriod;
+      case MMIO.DISK_STATUS: return this.diskStatus;
+      case MMIO.DISK_SIZE: return this.disk ? Math.floor(this.disk.length / SECTOR_SIZE) : 0;
       default: return 0;
     }
   }
@@ -158,6 +196,9 @@ export class CPU {
         this.timerPeriod = value >>> 0;
         this.nextTimer = this.cycles + this.timerPeriod;
         break;
+      case MMIO.DISK_SECTOR: this.diskSector = value; break;
+      case MMIO.DISK_ADDR: this.diskAddr = value; break;
+      case MMIO.DISK_CMD: this._diskCommand(value); break;
     }
   }
 

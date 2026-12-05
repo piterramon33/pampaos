@@ -86,6 +86,15 @@ export const MMIO = {
   KBD_DATA: 0xffff0004,  // leer: saca una tecla de la cola, o -1 si está vacía
   KBD_PEEK: 0xffff0008,  // leer: próxima tecla sin sacarla, o -1
   TIMER: 0xffff0010,     // escribir: período del temporizador en ciclos (0 lo apaga)
+  // Disco de sectores de 512 bytes. Se cargan sector y dirección y después el
+  // comando; la copia es inmediata y el resultado queda en DISK_STATUS.
+  DISK_SECTOR: 0xffff0020, // escribir: número de sector
+  DISK_ADDR: 0xffff0024,   // escribir: dirección física del búfer de 512 bytes
+  DISK_CMD: 0xffff0028,    // escribir: 1 = leer del disco a memoria, 2 = escribir de memoria al disco
+  DISK_STATUS: 0xffff002c, // leer: 0 = bien, 1 = error en el último comando
+  DISK_SIZE: 0xffff0030,   // leer: cantidad de sectores (0 si no hay disco)
 };
+
+export const SECTOR_SIZE = 512;
 
 export const SP = 14; // r14 es el puntero de pila

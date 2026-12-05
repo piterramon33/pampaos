@@ -1,0 +1,12 @@
+# El sistema se arma en el navegador a partir de varios archivos que tienen
+# que ser de la misma versión. Por eso el navegador debe consultar siempre si
+# cambiaron (recibe un 304 liviano cuando no), en vez de guardarlos por días.
+<IfModule mod_expires.c>
+  ExpiresActive Off
+</IfModule>
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|js|css|asm|inc)$">
+    Header set Cache-Control "no-cache"
+    Header unset Expires
+  </FilesMatch>
+</IfModule>

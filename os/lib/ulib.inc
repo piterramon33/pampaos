@@ -52,6 +52,43 @@ u_sc_ne:
     LI r0, 1
     RET
 
+; u_strlen: devuelve en r0 el largo del texto en r1. Conserva r1.
+u_strlen:
+    LI r0, 0
+u_sl_loop:
+    ADD r2, r1, r0
+    LB r2, [r2]
+    CMPI r2, 0
+    JEQ u_sl_done
+    ADDI r0, r0, 1
+    JMP u_sl_loop
+u_sl_done:
+    RET
+
+; u_split: corta el texto en r1 en su primer espacio. Devuelve en r0 el
+; comienzo de lo que sigue (un texto vacio si no habia nada mas).
+u_split:
+    LB r2, [r1]
+    CMPI r2, 0
+    JEQ u_sp_end
+    CMPI r2, ' '
+    JEQ u_sp_cut
+    ADDI r1, r1, 1
+    JMP u_split
+u_sp_cut:
+    LI r2, 0
+    SB r2, [r1]
+    ADDI r1, r1, 1
+u_sp_skip:
+    LB r2, [r1]
+    CMPI r2, ' '
+    JNE u_sp_end
+    ADDI r1, r1, 1
+    JMP u_sp_skip
+u_sp_end:
+    MOV r0, r1
+    RET
+
 ; u_atoi: convierte el texto decimal en r1. Devuelve el número en r0,
 ; o -1 si no empieza con un dígito.
 u_atoi:
