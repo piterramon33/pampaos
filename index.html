@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PampaOS</title>
   <meta name="description" content="Un sistema operativo propio sobre un procesador propio, corriendo en el navegador.">
-  <link rel="stylesheet" href="web/style.css?v=4">
+  <link rel="stylesheet" href="web/style.css?v=5">
 </head>
 <body>
   <header class="top">
@@ -73,6 +73,9 @@
         <li>Bytes: <code>byte(p, i)</code> y <code>ponerbyte(p, i, v)</code>.</li>
         <li>Pantalla de 320 por 200: <code>pantalla(1)</code> la enciende y <code>pantalla(0)</code> la apaga; <code>rect(x, y, ancho, alto, color)</code>, <code>punto(x, y, color)</code>, <code>texto(x, y, color, "hola")</code>. Los colores van de 0 a 255; los primeros 16 son los básicos.</li>
         <li>Ratón: <code>var r[3]; raton(r);</code> deja la posición en <code>r[0]</code> y <code>r[1]</code>, y los botones en <code>r[2]</code>.</li>
+        <li>Ventanas: <code>var v = ventana(120, 60, "Hola");</code> abre una. Se dibuja adentro con <code>vrect(v, x, y, ancho, alto, color)</code> y <code>vtexto(v, x, y, color, "texto")</code>; <code>boton(v, x, y, ancho, alto, "Texto", numero)</code> agrega un botón.</li>
+        <li>Eventos: <code>var e[3]; t = evento(v, e, 1);</code> espera el próximo. Devuelve 1 por un clic en <code>e[1]</code>, <code>e[2]</code>; 2 por el botón número <code>e[1]</code>; y -1 cuando cerraron la ventana. Con 0 en lugar de 1 no espera. Un programa con ventana se ejecuta con <code>bg nombre</code>.</li>
+        <li>Límites de las ventanas: hasta 6 abiertas, de 24 a 300 de ancho y de 8 a 170 de alto, título de hasta 19 letras y 8 botones que entren enteros. Si algo no cumple, la función devuelve -1.</li>
         <li>Archivos: <code>abrir(nombre, modo)</code> con modo 0 para leer y 1 para escribir, <code>leer(fd, bufer, n)</code>, <code>grabar(fd, bufer, n)</code>, <code>cerrar(fd)</code>, <code>borrar(nombre)</code>.</li>
         <li>Sistema: <code>tics()</code>, <code>pid()</code>, <code>ejecutar(nombre, args)</code>, <code>esperar(pid)</code>, <code>salir()</code>.</li>
       </ul>

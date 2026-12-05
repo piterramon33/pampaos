@@ -200,6 +200,9 @@ s_help:
     .ascii "  wc ARCHIVO         cuenta lineas, palabras y bytes\n"
     .ascii "  adivina            un juego\n"
     .ascii "  dibujo             pintar con el raton en la pantalla grafica\n"
+    .ascii "Con ventana (van con bg adelante, y se pueden abrir varios):\n"
+    .ascii "  bg contador        botones que suman y restan\n"
+    .ascii "  bg reloj           cuenta los tics\n"
     .asciz "Ctrl+C corta el programa en primer plano.\n"
 
 linebuf: .space 64

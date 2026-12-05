@@ -19,6 +19,8 @@ Archivos: `ls`, `escribir nota hola mundo`, `cat nota`, `cp nota copia`, `rm not
 
 Programas escritos en Pampa, el lenguaje propio: `fib`, `wc nota`, `adivina`. Debajo de la terminal hay un cuadro para escribir un programa, compilarlo y ejecutarlo.
 
+Ventanas: `bg contador` y `bg reloj` abren cada uno una ventana; se arrastran por el título, un clic las trae al frente y la x las cierra.
+
 Pantalla gráfica: `dibujo` enciende la pantalla de 320 por 200 y deja pintar con el ratón (botón derecho para salir).
 
 Como es un sitio estático, se puede publicar tal cual en cualquier hosting (GitHub Pages, Hostinger, etc.).
@@ -29,14 +31,15 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 |---|---|---|---|
 | Emulador de CPU | Hecho | `src/cpu.js`, `src/isa.js` | 32 bits, 16 registros, 42 instrucciones, modo kernel y usuario, interrupciones, protección de memoria por base y límite |
 | Ensamblador | Hecho | `src/asm.js` | Dos pasadas, etiquetas, expresiones, directivas de datos, errores con número de línea |
-| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 23 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
+| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 29 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
 | Planificador de procesos | Hecho | `os/kernel.asm` (`schedule`) | Round-robin con desalojo por temporizador, proceso idle, bloqueo por teclado y por espera |
 | Asignador de memoria | Hecho | `os/kernel.asm` (`kmalloc`, `kfree`) | First-fit con lista de libres ordenada y fusión de bloques contiguos |
 | Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas con argumentos en primer y segundo plano. Falta: tuberías, redirección, variables, guiones |
 | Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado, temporizador, disco de 1 MB, pantalla de 320x200 con 256 colores y ratón. Falta: red, sonido |
 | Sistema de archivos | En parte | `os/kernel.asm`, `src/pfs.js` | PFS: archivos con nombre en un disco persistente; abrir, leer, escribir, borrar, listar. Falta: carpetas, agregar al final de un archivo, permisos, fechas |
 | Lenguaje y compilador | En parte | `src/pampa.js` | Pampa: enteros, variables, arreglos, funciones con recursión, `si`/`mientras`, textos y llamadas al sistema. Genera código P32. El compilador corre en el navegador o en Node, no dentro de PampaOS. Falta: estructuras, tipos, varios archivos, optimización |
-| Gestor de ventanas y kit de interfaz | Pendiente | | Lo que sigue. Hoy la pantalla es de un solo programa por vez |
+| Gestor de ventanas | En parte | `os/kernel.asm` (`wm_*`) | Hasta 6 ventanas con marco y título, cada una con su propia superficie. Se arrastran, un clic las trae al frente y se cierran con su botón. Falta: cambiar de tamaño, minimizar, teclado por ventana, puntero propio |
+| Kit de interfaz | En parte | `os/kernel.asm` (`sys_wbutton`, `sys_wevent`) | Botones, texto y eventos de clic, usables desde Pampa. Falta: cuadros de texto, listas, menús, que el botón se vea apretado |
 | Editor de texto e IDE | Pendiente | | |
 | Control de versiones | Pendiente | | |
 | Gestor de paquetes | Pendiente | | |
@@ -98,6 +101,17 @@ test/            pruebas (node --test)
 - El ratón es un dispositivo que informa posición y botones; los programas lo consultan cuando quieren.
 - En Pampa: `pantalla(1)` y `pantalla(0)`, `rect(x, y, ancho, alto, color)`, `punto(x, y, color)`, `texto(x, y, color, "hola")` y `raton(r)` con `var r[3];`.
 
+### Las ventanas
+
+- Cada ventana tiene su propia imagen en la memoria del kernel. El programa dibuja ahí y el kernel arma la pantalla: fondo, marcos, títulos y el contenido de cada ventana, de abajo hacia arriba.
+- El kernel mira el ratón en cada tic del temporizador. Un clic trae la ventana al frente; en el título la arrastra, en la x la cierra, y en el contenido queda anotado como un evento para el programa.
+- Si el usuario cierra una ventana, el kernel la cierra sin esperar al programa: sus próximas llamadas sobre esa ventana devuelven -1 y así se entera.
+- Los botones los dibuja y los reconoce el kernel: el programa recibe "apretaron el botón 3", no coordenadas.
+- `evento` puede esperar: el proceso queda bloqueado, sin gastar procesador, hasta que haya un clic o le cierren la ventana.
+- La pantalla se rearma como mucho una vez cada 8 tics. Si lo único que cambió es el contenido de la ventana de arriba, se copia esa sola.
+- Mientras hay ventanas, ningún programa puede pedir la pantalla entera con `pantalla(1)`, y al revés.
+- En Pampa: `ventana(ancho, alto, "titulo")`, `vrect`, `vtexto`, `boton`, `evento(v, e, esperar)` y `cerrar_ventana(v)`.
+
 ### El lenguaje Pampa
 
 ```
@@ -119,7 +133,7 @@ func principal(args) {
 - Todos los valores son enteros de 32 bits con signo. Un texto entre comillas vale la dirección donde está guardado.
 - `var x = 1;` define una variable y `var t[10];` un arreglo de números (`t[i]`). Hay variables globales y locales.
 - Control: `si` / `sino`, `mientras`, `romper`, `continuar`, `devolver`. `&&` y `||` no evalúan el lado derecho si no hace falta.
-- Funciones que trae el lenguaje: `escribir`, `escribir_num`, `escribir_car`, `leer_tecla`, `byte`, `ponerbyte`, `abrir`, `leer`, `grabar`, `cerrar`, `borrar`, `entrada_dir`, `disco_libre`, `tics`, `pid`, `ejecutar`, `esperar`, `matar`, `ceder`, `memoria_libre`, `salir`, y las de la pantalla: `pantalla`, `rect`, `punto`, `texto`, `raton`.
+- Funciones que trae el lenguaje: `escribir`, `escribir_num`, `escribir_car`, `leer_tecla`, `byte`, `ponerbyte`, `abrir`, `leer`, `grabar`, `cerrar`, `borrar`, `entrada_dir`, `disco_libre`, `tics`, `pid`, `ejecutar`, `esperar`, `matar`, `ceder`, `memoria_libre`, `salir`, las de la pantalla: `pantalla`, `rect`, `punto`, `texto`, `raton`, y las de ventanas: `ventana`, `vrect`, `vtexto`, `boton`, `evento`, `cerrar_ventana`.
 - El compilador (`src/pampa.js`) tiene tres pasos: separa el texto en símbolos, arma el árbol del programa y genera ensamblador de P32, que pasa por el ensamblador de siempre. Los errores dicen la línea.
 - Cada función controla al entrar que quede pila: una recursión sin fin termina con un mensaje en lugar de pisar el programa.
 
@@ -135,7 +149,12 @@ func principal(args) {
 - Dos pestañas abiertas a la vez comparten el mismo disco guardado: queda lo de la última que guardó.
 - El emulador rinde entre 14 y 16 millones de instrucciones por segundo (medido en Node y en el navegador). Pintar la pantalla entera con un rectángulo lleva menos de medio millón de instrucciones.
 - Hasta 8 procesos a la vez, de 16 KB cada uno.
-- La pantalla no tiene ventanas todavía: la usa un solo programa por vez. `texto` dibuja hasta 63 caracteres por llamada. No hay imágenes ni líneas en diagonal: solo rectángulos, puntos y texto.
+- Hasta 6 ventanas, de 24x8 a 300x170 puntos, con hasta 8 botones cada una. No cambian de tamaño. El teclado no llega a las ventanas: sigue siendo de la terminal. Si llegan más de 8 clics sin que el programa los lea, los últimos se pierden.
+- Un programa con ventana ocupa la terminal salvo que se lo ejecute con `bg`.
+- Rearmar la pantalla entera con seis ventanas del tamaño máximo, como quedan al abrirse, cuesta unas 300 mil instrucciones (medido en las pruebas; con todas a la vista entera es más). Arrastrar una se ve a saltos de 8 tics.
+- Mientras el kernel rearma la pantalla no cuenta tics, así que `tics()` atrasa un poco cuando se arrastran ventanas.
+- El título de una ventana tiene hasta 19 caracteres; con uno más largo, `ventana` devuelve -1. Un botón tiene que entrar entero en su ventana y medir al menos 8 por 9.
+- `pantalla(1)` es para un solo programa por vez. `texto` dibuja hasta 63 caracteres por llamada. No hay imágenes ni líneas en diagonal: solo rectángulos, puntos y texto.
 - El ratón se consulta, no avisa: un programa gráfico tiene que preguntar en un ciclo.
 - La consola solo maneja ASCII.
 - Con la pestaña del navegador oculta, la máquina queda en pausa.

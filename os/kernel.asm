@@ -45,6 +45,41 @@
 .equ S_H,       8
 .equ S_STRIDE,  12            ; bytes entre una fila y la siguiente
 
+; Ventanas. Cada una tiene su propia superficie, pedida al monticulo; el
+; kernel arma la pantalla con todas. Los campos desde W_SURF forman una
+; superficie como las de arriba.
+.equ NWIN,       6
+.equ WIN_MIN_W,  24
+.equ WIN_MAX_W,  300
+.equ WIN_MIN_H,  8
+.equ WIN_MAX_H,  170
+.equ TITLE_H,    11           ; filas del marco por encima del contenido
+.equ NBTN,       8            ; botones por ventana
+.equ NEVENT,     8            ; eventos en espera por ventana
+.equ WM_PERIOD,  8            ; tics entre dos redibujos de la pantalla
+.equ WM_OWNER,   1            ; valor de gfx_owner mientras hay ventanas
+.equ COLOR_DESK, 23
+
+.equ W_USED,    0
+.equ W_OWNER,   4             ; PCB del proceso que la abrio
+.equ W_X,       8             ; esquina del contenido en la pantalla
+.equ W_Y,       12
+.equ W_SURF,    16
+.equ W_BASE,    16
+.equ W_W,       20
+.equ W_H,       24
+.equ W_STRIDE,  28
+.equ W_DIRTY,   32            ; el contenido cambio y falta mostrarlo
+.equ W_NEV,     36
+.equ W_NBTN,    40
+.equ W_TITLE,   44            ; 20 bytes
+.equ W_EVQ,     64            ; NEVENT eventos de 3 numeros: tipo, a, b
+.equ W_BTNS,    160           ; NBTN botones de 5 numeros: x, y, ancho, alto, numero
+.equ W_SIZE,    320
+
+.equ EV_CLICK,  1             ; a, b = posicion dentro de la ventana
+.equ EV_BUTTON, 2             ; a = numero del boton
+
 .equ RAM_TOP,   0x400000      ; 4 MB de memoria fisica
 .equ QUANTUM,   20000         ; ciclos de CPU por turno
 .equ NPROC,     8             ; maximo de procesos
@@ -227,6 +262,7 @@ timer_irq:
     LW r2, [r1]
     ADDI r2, r2, 1
     SW r2, [r1]
+    CALL wm_tick              ; raton y redibujo de las ventanas
 
 schedule:
     LI r1, cur_pcb
@@ -377,6 +413,18 @@ sys_entry:
     JEQ sys_text
     CMPI r0, SYS_MOUSE
     JEQ sys_mouse
+    CMPI r0, SYS_WOPEN
+    JEQ sys_wopen
+    CMPI r0, SYS_WCLOSE
+    JEQ sys_wclose
+    CMPI r0, SYS_WRECT
+    JEQ sys_wrect
+    CMPI r0, SYS_WTEXT
+    JEQ sys_wtext
+    CMPI r0, SYS_WBUTTON
+    JEQ sys_wbutton
+    CMPI r0, SYS_WEVENT
+    JEQ sys_wevent
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -955,6 +1003,10 @@ sys_text:
     CALL copy_user_str
     CMPI r0, 0
     JNE sys_err
+    LI r9, screen_surface
+; text_draw: escribe textbuf en la superficie r9, en (r10, r11), color r12.
+; Termina la llamada al sistema con exito.
+text_draw:
     ; Con coordenadas absurdas no hay nada que mostrar, y asi las sumas
     ; de mas abajo no pueden desbordar.
     LI r0, COORD_MAX
@@ -967,7 +1019,6 @@ sys_text:
     JLT sys_ok
     CMP r11, r0
     JLT sys_ok
-    LI r9, screen_surface
     LI r13, textbuf
 sys_text_loop:
     LB r1, [r13]
@@ -1051,15 +1102,40 @@ dr_y1:
     ADD r6, r6, r7
     ADD r6, r6, r1            ; r6 = primer pixel de la fila
     SUB r3, r3, r1            ; r3 = pixeles por fila
+    LI r7, 0xFF               ; el color repetido en los 4 bytes, para
+    AND r5, r5, r7            ; pintar de a 4 pixeles
+    LI r7, 0x01010101
+    MUL r5, r5, r7
 dr_row:
     MOV r7, r6
     MOV r1, r3
+dr_px16:                      ; de a 16 pixeles mientras se pueda
+    CMPI r1, 16
+    JLT dr_px4
+    SW r5, [r7]
+    SW r5, [r7+4]
+    SW r5, [r7+8]
+    SW r5, [r7+12]
+    ADDI r7, r7, 16
+    ADDI r1, r1, -16
+    JMP dr_px16
+dr_px4:
+    CMPI r1, 4
+    JLT dr_px_rest
+    SW r5, [r7]
+    ADDI r7, r7, 4
+    ADDI r1, r1, -4
+    JMP dr_px4
+dr_px_rest:
+    CMPI r1, 0
+    JEQ dr_row_end
 dr_px:
     SB r5, [r7]
     ADDI r7, r7, 1
     ADDI r1, r1, -1
     CMPI r1, 0
     JNE dr_px
+dr_row_end:
     ADD r6, r6, r0
     ADDI r2, r2, 1
     CMP r2, r4
@@ -1114,6 +1190,885 @@ dc_next:
     CMPI r2, 7
     JLT dc_row
 dc_done:
+    RET
+
+; ------------------------------------------------------------
+; Ventanas
+;
+; Un programa dibuja en la superficie de su ventana y el kernel arma la
+; pantalla: fondo, marcos, titulos y el contenido de cada una, de abajo
+; hacia arriba. El raton lo atiende el kernel en cada tic: trae la ventana
+; al frente, la arrastra por el titulo, la cierra con su boton, y los
+; clics en el contenido quedan como eventos para el programa.
+; Mientras hay ventanas, la pantalla no se le presta entera a nadie.
+; ------------------------------------------------------------
+
+; win_get: r1 = numero de ventana -> r10 = la ventana, o 0 si no existe o
+; no es del proceso que llama. Usa r0.
+win_get:
+    LI r10, 0
+    CMPI r1, NWIN
+    JGEU wg_done
+    LI r0, W_SIZE
+    MUL r0, r1, r0
+    LI r10, win_table
+    ADD r10, r10, r0
+    LW r0, [r10+W_USED]
+    CMPI r0, 0
+    JEQ wg_bad
+    LW r0, [r10+W_OWNER]
+    CMP r0, r8
+    JEQ wg_done
+wg_bad:
+    LI r10, 0
+wg_done:
+    RET
+
+; sys_wopen: r1 -> ancho, alto, titulo. Devuelve el numero de ventana.
+sys_wopen:
+    LI r4, gfx_owner
+    LW r4, [r4]
+    CMPI r4, 0
+    JEQ wo_mode_ok
+    CMPI r4, WM_OWNER
+    JNE sys_err               ; un programa tiene la pantalla entera
+wo_mode_ok:
+    MOV r2, r1
+    LI r3, 12
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r6, r0
+    LW r11, [r6]              ; r11 = ancho
+    LW r12, [r6+4]            ; r12 = alto
+    CMPI r11, WIN_MIN_W
+    JLT sys_err
+    CMPI r11, WIN_MAX_W
+    JGT sys_err
+    CMPI r12, WIN_MIN_H
+    JLT sys_err
+    CMPI r12, WIN_MAX_H
+    JGT sys_err
+    LW r1, [r6+8]
+    LI r2, textbuf
+    LI r3, NAME_MAX
+    CALL copy_user_str
+    CMPI r0, 0
+    JNE sys_err
+    LI r10, win_table         ; busca una entrada libre
+    LI r13, 0
+wo_find:
+    LW r0, [r10+W_USED]
+    CMPI r0, 0
+    JEQ wo_slot
+    ADDI r10, r10, W_SIZE
+    ADDI r13, r13, 1
+    CMPI r13, NWIN
+    JLT wo_find
+    JMP sys_err
+wo_slot:
+    MUL r1, r11, r12
+    CALL kmalloc
+    CMPI r0, 0
+    JEQ sys_err
+    PUSH r0
+    MOV r1, r10
+    LI r2, W_SIZE
+    CALL memzero
+    POP r0
+    SW r0, [r10+W_BASE]
+    SW r11, [r10+W_W]
+    SW r12, [r10+W_H]
+    SW r11, [r10+W_STRIDE]
+    LI r0, 1
+    SW r0, [r10+W_USED]
+    SW r8, [r10+W_OWNER]
+    LI r0, 34                 ; cada ventana nueva aparece corrida de la anterior
+    MUL r0, r13, r0
+    ADDI r0, r0, 8
+    SW r0, [r10+W_X]
+    LI r0, 22
+    MUL r0, r13, r0
+    ADDI r0, r0, 16
+    SW r0, [r10+W_Y]
+    LI r1, textbuf
+    ADDI r2, r10, W_TITLE
+    LI r3, NAME_MAX-1
+    CALL strncpy
+    ADDI r9, r10, W_SURF      ; el contenido arranca en gris claro
+    LI r1, 0
+    LI r2, 0
+    MOV r3, r11
+    MOV r4, r12
+    LI r5, 7
+    CALL draw_rect
+    LI r1, zcount             ; queda arriba de todas
+    LW r2, [r1]
+    LI r3, 4
+    MUL r3, r2, r3
+    LI r4, zorder
+    ADD r3, r3, r4
+    SW r10, [r3]
+    ADDI r2, r2, 1
+    SW r2, [r1]
+    LI r1, gfx_owner
+    LI r2, WM_OWNER
+    SW r2, [r1]
+    PUSH r13
+    CALL wm_compose
+    LI r1, wm_wait
+    LI r2, WM_PERIOD
+    SW r2, [r1]
+    LI r1, VIDEO_ADDR
+    LI r2, FB_ADDR
+    SW r2, [r1]
+    LI r1, VIDEO_MODE
+    LI r2, 1
+    SW r2, [r1]
+    POP r0
+    JMP sys_ret
+
+; sys_wclose: r1 = ventana.
+sys_wclose:
+    CALL win_get
+    CMPI r10, 0
+    JEQ sys_err
+    CALL wm_close
+    JMP sys_ok
+
+; sys_wrect: r1 -> ventana, x, y, ancho, alto, color.
+sys_wrect:
+    MOV r2, r1
+    LI r3, 24
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r6, r0
+    LW r1, [r6]
+    CALL win_get
+    CMPI r10, 0
+    JEQ sys_err
+    LW r1, [r6+4]
+    LW r2, [r6+8]
+    LW r3, [r6+12]
+    LW r4, [r6+16]
+    LW r5, [r6+20]
+    ADDI r9, r10, W_SURF
+    CALL draw_rect
+    LI r0, 1
+    SW r0, [r10+W_DIRTY]
+    JMP sys_ok
+
+; sys_wtext: r1 -> ventana, x, y, color, texto.
+sys_wtext:
+    MOV r2, r1
+    LI r3, 20
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r6, r0
+    LW r1, [r6]
+    CALL win_get
+    CMPI r10, 0
+    JEQ sys_err
+    ADDI r9, r10, W_SURF
+    LW r10, [r6+4]
+    LW r11, [r6+8]
+    LW r12, [r6+12]
+    LW r1, [r6+16]
+    LI r2, textbuf
+    LI r3, TEXT_MAX
+    CALL copy_user_str
+    CMPI r0, 0
+    JNE sys_err
+    LI r0, 1
+    SW r0, [r9+W_DIRTY-W_SURF]
+    JMP text_draw
+
+; sys_wbutton: r1 -> ventana, x, y, ancho, alto, texto, numero.
+; Dibuja el boton y lo anota: un clic adentro llega como EV_BUTTON.
+sys_wbutton:
+    MOV r2, r1
+    LI r3, 28
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r6, r0
+    LW r1, [r6]
+    CALL win_get
+    CMPI r10, 0
+    JEQ sys_err
+    ADDI r9, r10, W_SURF
+    LW r13, [r10+W_NBTN]
+    CMPI r13, NBTN
+    JGE sys_err
+    LW r1, [r6+4]
+    LW r2, [r6+8]
+    LW r3, [r6+12]
+    LW r4, [r6+16]
+    CMPI r1, 0                ; tiene que entrar entero en la ventana
+    JLT sys_err
+    CMPI r2, 0
+    JLT sys_err
+    CMPI r3, 8
+    JLT sys_err
+    CMPI r4, 9
+    JLT sys_err
+    LW r0, [r10+W_W]
+    SUB r0, r0, r3
+    CMP r1, r0
+    JGT sys_err
+    LW r0, [r10+W_H]
+    SUB r0, r0, r4
+    CMP r2, r0
+    JGT sys_err
+    LI r0, 20
+    MUL r13, r13, r0
+    ADD r13, r13, r10
+    ADDI r13, r13, W_BTNS     ; r13 = donde se anota el boton
+    SW r1, [r13]
+    SW r2, [r13+4]
+    SW r3, [r13+8]
+    SW r4, [r13+12]
+    LW r0, [r6+24]
+    SW r0, [r13+16]
+    LW r1, [r6+20]
+    LI r2, textbuf
+    LI r3, TEXT_MAX
+    CALL copy_user_str
+    CMPI r0, 0
+    JNE sys_err
+    LW r0, [r9+W_NBTN-W_SURF]
+    ADDI r0, r0, 1
+    SW r0, [r9+W_NBTN-W_SURF]
+    LI r0, 1
+    SW r0, [r9+W_DIRTY-W_SURF]
+    LW r1, [r13]              ; borde negro y cara blanca
+    LW r2, [r13+4]
+    LW r3, [r13+8]
+    LW r4, [r13+12]
+    LI r5, 0
+    CALL draw_rect
+    LW r1, [r13]
+    ADDI r1, r1, 1
+    LW r2, [r13+4]
+    ADDI r2, r2, 1
+    LW r3, [r13+8]
+    ADDI r3, r3, -2
+    LW r4, [r13+12]
+    ADDI r4, r4, -2
+    LI r5, 15
+    CALL draw_rect
+    LW r3, [r13+8]            ; el texto se corta al ancho del boton
+    ADDI r3, r3, -2
+    LI r0, 6
+    DIV r3, r3, r0
+    LI r1, textbuf
+    LI r2, 0
+bt_len:
+    LB r0, [r1]
+    CMPI r0, 0
+    JEQ bt_len_done
+    CMP r2, r3
+    JGE bt_cut
+    ADDI r1, r1, 1
+    ADDI r2, r2, 1
+    JMP bt_len
+bt_cut:
+    LI r0, 0
+    SB r0, [r1]
+bt_len_done:
+    LI r0, 6                  ; y va centrado
+    MUL r2, r2, r0
+    ADDI r2, r2, -1
+    LW r10, [r13+8]
+    SUB r10, r10, r2
+    LI r0, 2
+    DIV r10, r10, r0
+    LW r0, [r13]
+    ADD r10, r10, r0
+    LW r11, [r13+12]
+    ADDI r11, r11, -7
+    LI r0, 2
+    DIV r11, r11, r0
+    LW r0, [r13+4]
+    ADD r11, r11, r0
+    LI r12, 0
+    JMP text_draw
+
+; sys_wevent: r1 = ventana, r2 -> lugar para 3 numeros (tipo, a, b),
+; r3 = 1 para esperar hasta que haya un evento. Devuelve el tipo, 0 si no
+; hay ninguno, o -1 si la ventana ya no existe.
+sys_wevent:
+    MOV r11, r3
+    CALL win_get
+    CMPI r10, 0
+    JEQ sys_err
+    LI r3, 12
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    LW r1, [r10+W_NEV]
+    CMPI r1, 0
+    JNE we_pop
+    CMPI r11, 0
+    JEQ sys_ok
+    JMP block_retry
+we_pop:
+    LW r5, [r10+W_EVQ]
+    SW r5, [r0]
+    LW r2, [r10+W_EVQ+4]
+    SW r2, [r0+4]
+    LW r2, [r10+W_EVQ+8]
+    SW r2, [r0+8]
+    ADDI r1, r1, -1
+    SW r1, [r10+W_NEV]
+    LI r2, 3                  ; corre los que quedan un lugar
+    MUL r1, r1, r2
+    ADDI r3, r10, W_EVQ
+we_shift:
+    CMPI r1, 0
+    JEQ we_done
+    LW r2, [r3+12]
+    SW r2, [r3]
+    ADDI r3, r3, 4
+    ADDI r1, r1, -1
+    JMP we_shift
+we_done:
+    MOV r0, r5
+    JMP sys_ret
+
+; wm_post: agrega un evento a la ventana r10 (r1 = tipo, r2 = a, r3 = b) y
+; despierta a quien lo este esperando. Si la cola esta llena, se pierde.
+; Usa r0 y r4 a r6.
+wm_post:
+    LW r0, [r10+W_NEV]
+    CMPI r0, NEVENT
+    JGE po_done
+    LI r4, 12
+    MUL r4, r0, r4
+    ADD r4, r4, r10
+    SW r1, [r4+W_EVQ]
+    SW r2, [r4+W_EVQ+4]
+    SW r3, [r4+W_EVQ+8]
+    ADDI r0, r0, 1
+    SW r0, [r10+W_NEV]
+    CALL wake_all
+po_done:
+    RET
+
+; wm_close: cierra la ventana r10 y devuelve su memoria. Si era la ultima,
+; apaga la pantalla. Usa r0 a r6.
+wm_close:
+    LW r1, [r10+W_BASE]
+    CALL kfree
+    LI r0, 0
+    SW r0, [r10+W_USED]
+    SW r0, [r10+W_OWNER]
+    LI r1, zorder             ; la saca del orden
+    LI r2, zcount
+    LW r3, [r2]
+    LI r4, 0
+    MOV r5, r1
+wc_loop:
+    CMP r4, r3
+    JGE wc_end
+    LW r6, [r1]
+    ADDI r1, r1, 4
+    ADDI r4, r4, 1
+    CMP r6, r10
+    JEQ wc_loop
+    SW r6, [r5]
+    ADDI r5, r5, 4
+    JMP wc_loop
+wc_end:
+    ADDI r3, r3, -1
+    SW r3, [r2]
+    LI r1, wm_drag            ; si la estaban arrastrando, ya no
+    LW r4, [r1]
+    CMP r4, r10
+    JNE wc_nodrag
+    SW r0, [r1]
+wc_nodrag:
+    LI r1, wm_full
+    LI r4, 1
+    SW r4, [r1]
+    CMPI r3, 0
+    JNE wc_done
+    CALL gfx_release
+wc_done:
+    RET
+
+; wm_free_owner: cierra todas las ventanas del proceso r1. Usa r0 a r6.
+wm_free_owner:
+    PUSH r10
+    PUSH r11
+    PUSH r12
+    MOV r12, r1
+    LI r10, win_table
+    LI r11, NWIN
+wf_loop:
+    LW r0, [r10+W_USED]
+    CMPI r0, 0
+    JEQ wf_next
+    LW r0, [r10+W_OWNER]
+    CMP r0, r12
+    JNE wf_next
+    CALL wm_close
+wf_next:
+    ADDI r10, r10, W_SIZE
+    ADDI r11, r11, -1
+    CMPI r11, 0
+    JNE wf_loop
+    POP r12
+    POP r11
+    POP r10
+    RET
+
+; wm_blit: copia el contenido de la ventana r10 a la pantalla, recortado
+; contra los cuatro bordes. Usa r0 a r7.
+wm_blit:
+    LW r1, [r10+W_X]
+    LW r2, [r10+W_Y]
+    LW r3, [r10+W_W]          ; r3 = columna final (sin incluir)
+    LW r4, [r10+W_H]          ; r4 = fila final (sin incluir)
+    LI r5, 0                  ; r5 = primera columna visible
+    CMPI r1, 0
+    JGE bl_x0
+    SUB r5, r5, r1
+bl_x0:
+    LI r6, 0                  ; r6 = primera fila visible
+    CMPI r2, 0
+    JGE bl_y0
+    SUB r6, r6, r2
+bl_y0:
+    LI r0, SCREEN_W
+    SUB r0, r0, r1
+    CMP r3, r0
+    JLE bl_x1
+    MOV r3, r0
+bl_x1:
+    LI r0, SCREEN_H
+    SUB r0, r0, r2
+    CMP r4, r0
+    JLE bl_y1
+    MOV r4, r0
+bl_y1:
+    CMP r5, r3
+    JGE bl_done
+    CMP r6, r4
+    JGE bl_done
+    SUB r3, r3, r5            ; r3 = pixeles por fila
+    SUB r4, r4, r6            ; r4 = filas
+    ADD r2, r2, r6
+    LI r0, SCREEN_W
+    MUL r2, r2, r0
+    ADD r2, r2, r1
+    ADD r2, r2, r5
+    LI r0, FB_ADDR
+    ADD r2, r2, r0            ; r2 = destino de la fila
+    LW r0, [r10+W_W]
+    MUL r6, r6, r0
+    ADD r6, r6, r5
+    LW r0, [r10+W_BASE]
+    ADD r6, r6, r0            ; r6 = origen de la fila
+bl_row:
+    MOV r1, r6
+    MOV r5, r2
+    MOV r7, r3
+bl_w16:                       ; de a 16 pixeles mientras se pueda
+    CMPI r7, 16
+    JLT bl_w4
+    LW r0, [r1]
+    SW r0, [r5]
+    LW r0, [r1+4]
+    SW r0, [r5+4]
+    LW r0, [r1+8]
+    SW r0, [r5+8]
+    LW r0, [r1+12]
+    SW r0, [r5+12]
+    ADDI r1, r1, 16
+    ADDI r5, r5, 16
+    ADDI r7, r7, -16
+    JMP bl_w16
+bl_w4:
+    CMPI r7, 4
+    JLT bl_rest
+    LW r0, [r1]
+    SW r0, [r5]
+    ADDI r1, r1, 4
+    ADDI r5, r5, 4
+    ADDI r7, r7, -4
+    JMP bl_w4
+bl_rest:
+    CMPI r7, 0
+    JEQ bl_next
+    LB r0, [r1]
+    SB r0, [r5]
+    ADDI r1, r1, 1
+    ADDI r5, r5, 1
+    ADDI r7, r7, -1
+    JMP bl_rest
+bl_next:
+    LW r0, [r10+W_W]
+    ADD r6, r6, r0
+    ADDI r2, r2, SCREEN_W
+    ADDI r4, r4, -1
+    CMPI r4, 0
+    JNE bl_row
+bl_done:
+    RET
+
+; wm_compose: arma la pantalla entera. Usa r0 a r7 y r9 a r13.
+wm_compose:
+    LI r9, screen_surface
+    LI r1, 0
+    LI r2, 0
+    LI r3, SCREEN_W
+    LI r4, SCREEN_H
+    LI r5, COLOR_DESK
+    CALL draw_rect
+    LI r13, 0
+cp_loop:
+    LI r0, zcount
+    LW r0, [r0]
+    CMP r13, r0
+    JGE cp_done
+    LI r1, 4
+    MUL r1, r13, r1
+    LI r2, zorder
+    ADD r1, r1, r2
+    LW r10, [r1]
+    ADDI r1, r13, 1           ; marco: azul la de arriba, gris las demas
+    LI r5, 8
+    CMP r1, r0
+    JNE cp_frame
+    LI r5, 1
+cp_frame:
+    ; Solo se pinta lo que se ve del marco: la barra del titulo y los tres
+    ; bordes. El medio lo va a cubrir el contenido. draw_rect deja en r5
+    ; el mismo color, asi que sirve para los cuatro.
+    LW r1, [r10+W_X]
+    ADDI r1, r1, -1
+    LW r2, [r10+W_Y]
+    ADDI r2, r2, -TITLE_H
+    LW r3, [r10+W_W]
+    ADDI r3, r3, 2
+    LI r4, TITLE_H
+    CALL draw_rect
+    LW r1, [r10+W_X]          ; borde izquierdo
+    ADDI r1, r1, -1
+    LW r2, [r10+W_Y]
+    LI r3, 1
+    LW r4, [r10+W_H]
+    CALL draw_rect
+    LW r1, [r10+W_X]          ; borde derecho
+    LW r0, [r10+W_W]
+    ADD r1, r1, r0
+    LW r2, [r10+W_Y]
+    LI r3, 1
+    LW r4, [r10+W_H]
+    CALL draw_rect
+    LW r1, [r10+W_X]          ; borde de abajo
+    ADDI r1, r1, -1
+    LW r2, [r10+W_Y]
+    LW r0, [r10+W_H]
+    ADD r2, r2, r0
+    LW r3, [r10+W_W]
+    ADDI r3, r3, 2
+    LI r4, 1
+    CALL draw_rect
+    LW r1, [r10+W_X]          ; boton de cierre
+    LW r0, [r10+W_W]
+    ADD r1, r1, r0
+    ADDI r1, r1, -9
+    LW r2, [r10+W_Y]
+    ADDI r2, r2, -10
+    LI r3, 9
+    LI r4, 9
+    LI r5, 12
+    CALL draw_rect
+    PUSH r13
+    PUSH r10
+    LW r7, [r10+W_W]          ; r7 = letras del titulo que entran
+    ADDI r7, r7, -12
+    LI r0, 6
+    DIV r7, r7, r0
+    ADDI r13, r10, W_TITLE
+    LW r11, [r10+W_Y]
+    ADDI r11, r11, -9
+    LW r0, [r10+W_X]
+    LW r1, [r10+W_W]
+    LW r10, [r10+W_X]
+    ADD r0, r0, r1
+    ADDI r0, r0, -7
+    PUSH r10
+    MOV r10, r0
+    LI r12, 15
+    LI r1, 120                ; la x del boton de cierre
+    CALL draw_char
+    POP r10
+    ADDI r10, r10, 2
+cp_title:
+    CMPI r7, 0
+    JLE cp_title_done
+    LB r1, [r13]
+    CMPI r1, 0
+    JEQ cp_title_done
+    CALL draw_char
+    ADDI r10, r10, 6
+    ADDI r13, r13, 1
+    ADDI r7, r7, -1
+    JMP cp_title
+cp_title_done:
+    POP r10
+    POP r13
+    CALL wm_blit
+    LI r0, 0
+    SW r0, [r10+W_DIRTY]
+    ADDI r13, r13, 1
+    JMP cp_loop
+cp_done:
+    LI r0, wm_full
+    LI r1, 0
+    SW r1, [r0]
+    RET
+
+; wm_tick: en cada tic mira el raton y, si hace falta, redibuja.
+; Usa todos los registros menos r8.
+wm_tick:
+    LI r0, zcount
+    LW r0, [r0]
+    CMPI r0, 0
+    JEQ wt_ret
+    LI r1, MOUSE_X
+    LW r11, [r1]              ; r11, r12 = posicion del raton
+    LI r1, MOUSE_Y
+    LW r12, [r1]
+    LI r1, MOUSE_BTN
+    LW r2, [r1]
+    LI r1, 1
+    AND r2, r2, r1            ; r2 = boton izquierdo ahora
+    LI r1, wm_btn
+    LW r3, [r1]               ; r3 = en el tic anterior
+    SW r2, [r1]
+    CMPI r2, 0
+    JEQ wt_up
+    CMPI r3, 0
+    JNE wt_held
+    CALL wm_press
+    JMP wt_draw
+wt_held:
+    LI r1, wm_drag
+    LW r10, [r1]
+    CMPI r10, 0
+    JEQ wt_draw
+    LI r1, wm_dx
+    LW r1, [r1]
+    SUB r1, r11, r1           ; r1, r2 = posicion nueva de la ventana
+    LI r2, wm_dy
+    LW r2, [r2]
+    SUB r2, r12, r2
+    LW r0, [r10+W_W]          ; el titulo tiene que quedar a la vista
+    LI r3, 20
+    SUB r3, r3, r0
+    CMP r1, r3
+    JGE wt_cx1
+    MOV r1, r3
+wt_cx1:
+    CMPI r1, SCREEN_W-20
+    JLE wt_cx2
+    LI r1, SCREEN_W-20
+wt_cx2:
+    CMPI r2, TITLE_H
+    JGE wt_cy1
+    LI r2, TITLE_H
+wt_cy1:
+    CMPI r2, SCREEN_H-1
+    JLE wt_cy2
+    LI r2, SCREEN_H-1
+wt_cy2:
+    LW r0, [r10+W_X]
+    CMP r0, r1
+    JNE wt_moved
+    LW r0, [r10+W_Y]
+    CMP r0, r2
+    JEQ wt_draw
+wt_moved:
+    SW r1, [r10+W_X]
+    SW r2, [r10+W_Y]
+    LI r0, wm_full
+    LI r1, 1
+    SW r1, [r0]
+    JMP wt_draw
+wt_up:
+    LI r1, wm_drag
+    SW r2, [r1]
+wt_draw:
+    LI r0, zcount             ; pudo cerrarse la ultima
+    LW r0, [r0]
+    CMPI r0, 0
+    JEQ wt_ret
+    LI r1, wm_wait
+    LW r2, [r1]
+    CMPI r2, 0
+    JLE wt_due
+    ADDI r2, r2, -1
+    SW r2, [r1]
+    RET
+wt_due:
+    LI r3, wm_full
+    LW r3, [r3]
+    CMPI r3, 0
+    JNE wt_full
+    ; Si lo unico que cambio es el contenido de la ventana de arriba, se
+    ; copia esa sola: nada la tapa. Cualquier otro cambio rearma todo.
+    LI r13, 0
+wt_scan:
+    LI r1, 4
+    MUL r1, r13, r1
+    LI r2, zorder
+    ADD r1, r1, r2
+    LW r10, [r1]
+    ADDI r13, r13, 1
+    CMP r13, r0
+    JGE wt_top
+    LW r1, [r10+W_DIRTY]
+    CMPI r1, 0
+    JNE wt_full
+    JMP wt_scan
+wt_top:
+    LW r1, [r10+W_DIRTY]
+    CMPI r1, 0
+    JEQ wt_ret
+    CALL wm_blit
+    LI r0, 0
+    SW r0, [r10+W_DIRTY]
+    JMP wt_rearm
+wt_full:
+    CALL wm_compose
+wt_rearm:
+    LI r1, wm_wait
+    LI r2, WM_PERIOD
+    SW r2, [r1]
+wt_ret:
+    RET
+
+; wm_press: el boton izquierdo se acaba de apretar en (r11, r12).
+wm_press:
+    LI r13, zcount
+    LW r13, [r13]
+pr_find:
+    ADDI r13, r13, -1         ; de arriba hacia abajo
+    CMPI r13, 0
+    JLT pr_ret
+    LI r1, 4
+    MUL r1, r13, r1
+    LI r2, zorder
+    ADD r1, r1, r2
+    LW r10, [r1]
+    LW r1, [r10+W_X]
+    ADDI r2, r1, -1
+    CMP r11, r2
+    JLT pr_find
+    LW r0, [r10+W_W]
+    ADD r2, r1, r0
+    CMP r11, r2
+    JGT pr_find
+    LW r3, [r10+W_Y]
+    ADDI r2, r3, -TITLE_H
+    CMP r12, r2
+    JLT pr_find
+    LW r0, [r10+W_H]
+    ADD r2, r3, r0
+    CMP r12, r2
+    JGT pr_find
+    LI r4, zcount             ; la trae al frente
+    LW r4, [r4]
+    ADDI r4, r4, -1
+    CMP r13, r4
+    JEQ pr_top
+    LI r1, 4
+    MUL r1, r13, r1
+    LI r2, zorder
+    ADD r1, r1, r2
+pr_shift:
+    CMP r13, r4
+    JGE pr_shift_done
+    LW r0, [r1+4]
+    SW r0, [r1]
+    ADDI r1, r1, 4
+    ADDI r13, r13, 1
+    JMP pr_shift
+pr_shift_done:
+    SW r10, [r1]
+    LI r0, wm_full
+    LI r1, 1
+    SW r1, [r0]
+pr_top:
+    LW r1, [r10+W_X]
+    LW r3, [r10+W_Y]
+    SUB r5, r11, r1           ; r5, r6 = posicion dentro de la ventana
+    SUB r6, r12, r3
+    CMPI r6, 0
+    JGE pr_content
+    LW r0, [r10+W_W]          ; en el titulo: cerrar o arrastrar
+    ADDI r0, r0, -9
+    CMP r5, r0
+    JLT pr_drag
+    CALL wm_close
+    CALL wake_all             ; su programa se entera en la proxima llamada
+    RET
+pr_drag:
+    LI r0, wm_drag
+    SW r10, [r0]
+    LI r0, wm_dx
+    SW r5, [r0]
+    LI r0, wm_dy
+    SW r6, [r0]
+    RET
+pr_content:
+    CMPI r5, 0                ; el borde no cuenta
+    JLT pr_ret
+    LW r0, [r10+W_W]
+    CMP r5, r0
+    JGE pr_ret
+    LW r0, [r10+W_H]
+    CMP r6, r0
+    JGE pr_ret
+    LW r7, [r10+W_NBTN]
+    ADDI r4, r10, W_BTNS
+pr_btn:
+    CMPI r7, 0
+    JEQ pr_click
+    LW r0, [r4]
+    CMP r5, r0
+    JLT pr_btn_next
+    LW r1, [r4+8]
+    ADD r0, r0, r1
+    CMP r5, r0
+    JGE pr_btn_next
+    LW r0, [r4+4]
+    CMP r6, r0
+    JLT pr_btn_next
+    LW r1, [r4+12]
+    ADD r0, r0, r1
+    CMP r6, r0
+    JGE pr_btn_next
+    LI r1, EV_BUTTON
+    LW r2, [r4+16]
+    LI r3, 0
+    JMP wm_post
+pr_btn_next:
+    ADDI r4, r4, 20
+    ADDI r7, r7, -1
+    JMP pr_btn
+pr_click:
+    LI r1, EV_CLICK
+    MOV r2, r5
+    MOV r3, r6
+    JMP wm_post
+pr_ret:
     RET
 
 ; ------------------------------------------------------------
@@ -1454,6 +2409,8 @@ proc_free:
     CALL gfx_release
     LW r1, [sp]
 proc_free_nogfx:
+    CALL wm_free_owner        ; cierra sus ventanas
+    LW r1, [sp]
     LI r4, ftable
     LI r5, NFILES
 proc_free_files:
@@ -1785,7 +2742,7 @@ name_idle:  .asciz "idle"
 name_sh:    .asciz "sh"
 str_empty:  .byte 0
 
-str_banner:     .asciz "PampaOS 0.3 - kernel P32\n"
+str_banner:     .asciz "PampaOS 0.4 - kernel P32\n"
 str_nodisk:     .asciz "No hay un disco PFS valido. Sistema detenido.\n"
 str_noboot:     .asciz "No se pudo cargar idle o sh desde el disco. Sistema detenido.\n"
 str_nl:         .asciz "\n"
@@ -1809,6 +2766,15 @@ screen_surface:
 .include "os/lib/font.inc"
     .align 4
 textbuf:    .space TEXT_MAX
+zcount:     .word 0           ; ventanas abiertas
+zorder:     .space NWIN*4     ; las ventanas de abajo hacia arriba
+wm_full:    .word 0           ; hay que rearmar la pantalla entera
+wm_wait:    .word 0           ; tics que faltan para poder redibujar
+wm_btn:     .word 0           ; boton izquierdo en el tic anterior
+wm_drag:    .word 0           ; ventana que se esta arrastrando, o 0
+wm_dx:      .word 0           ; donde la agarro el raton
+wm_dy:      .word 0
+win_table:  .space NWIN*W_SIZE
 namebuf:    .space 24
 argbuf:     .space ARG_MAX
 ftable:     .space NFILES*F_SIZE

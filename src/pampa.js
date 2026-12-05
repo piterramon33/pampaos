@@ -58,9 +58,21 @@ const SYSCALLS = {
   disco_libre: [18, 0],
   pantalla: [19, 1],
   raton: [22, 1],
+  cerrar_ventana: [24, 1],
+  evento: [28, 3],
+};
+// Las que le pasan al sistema un puntero a la lista de sus datos, que se arma
+// en la pila: [número de llamada, cantidad de datos].
+const LISTED = {
+  rect: [20, 5],
+  texto: [21, 4],
+  ventana: [23, 3],
+  vrect: [25, 6],
+  vtexto: [26, 5],
+  boton: [27, 7],
 };
 // Las que se resuelven con código propio en lugar de una llamada al sistema.
-const SPECIAL = { escribir_num: 1, byte: 2, ponerbyte: 3, rect: 4, texto: 5, punto: 6 };
+const SPECIAL = { escribir_num: 1, byte: 2, ponerbyte: 3, punto: 6, ...LISTED };
 
 export const BUILTINS = [...Object.keys(SYSCALLS), ...Object.keys(SPECIAL)];
 
@@ -436,16 +448,16 @@ function generate({ globals, funcs }) {
       expr(args[2]);
       emit('POP r1');
       emit('SB r0, [r1]');
-    } else if (name === 'rect' || name === 'texto' || name === 'punto') {
-      // Las llamadas de dibujo reciben un puntero a la lista de sus datos:
-      // se arma en la pila. punto(x, y, c) es un rectángulo de 1 por 1.
-      count(name === 'rect' ? 5 : name === 'texto' ? 4 : 3);
+    } else if (name === 'punto' || Object.hasOwn(LISTED, name)) {
+      // punto(x, y, c) es un rectángulo de 1 por 1.
+      const [sys, n] = name === 'punto' ? [20, 3] : LISTED[name];
+      count(n);
       const one = { t: 'num', v: 1 };
       const list = name === 'punto' ? [args[0], args[1], one, one, args[2]] : args;
       emit(`ADDI r14, r14, ${-4 * list.length}`);
       list.forEach((a, i) => { expr(a); emit(`SW r0, [r14+${4 * i}]`); });
       emit('MOV r1, r14');
-      emit(`LI r0, ${name === 'texto' ? 21 : 20}`);
+      emit(`LI r0, ${sys}`);
       emit('SYSCALL');
       emit(`ADDI r14, r14, ${4 * list.length}`);
     } else {

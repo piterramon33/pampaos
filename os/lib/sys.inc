@@ -29,5 +29,16 @@
 .equ SYS_TEXT, 21     ; r1 -> x, y, color, texto: escribe hasta 63 caracteres con la letra del sistema (6x8)
 .equ SYS_MOUSE, 22    ; r1 -> lugar para 3 numeros: x, y, botones (bit 0 izquierdo, bit 1 derecho)
 
+; Ventanas. Mientras hay alguna abierta, SYS_GFX no presta la pantalla entera
+; (y al reves). Si el usuario cierra una ventana, las llamadas sobre ella
+; devuelven -1.
+.equ SYS_WOPEN, 23    ; r1 -> ancho (24 a 300), alto (8 a 170), titulo: abre una ventana; devuelve su numero o -1
+.equ SYS_WCLOSE, 24   ; r1 = ventana
+.equ SYS_WRECT, 25    ; r1 -> ventana, x, y, ancho, alto, color
+.equ SYS_WTEXT, 26    ; r1 -> ventana, x, y, color, texto
+.equ SYS_WBUTTON, 27  ; r1 -> ventana, x, y, ancho, alto, texto, numero: agrega un boton (hasta 8)
+.equ SYS_WEVENT, 28   ; r1 = ventana, r2 -> 3 numeros (tipo, a, b), r3 = 1 para esperar; devuelve el tipo:
+                      ; 1 clic en (a, b), 2 boton numero a, 0 nada todavia, -1 la ventana ya no existe
+
 ; SYS_SPAWN acepta en r2 un texto de argumentos (hasta 63 caracteres) o 0.
 ; Todo programa arranca con r1 apuntando a sus argumentos.

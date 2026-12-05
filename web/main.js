@@ -34,7 +34,7 @@ function render() {
   cursor.className = 'cursor';
   cursor.textContent = ' ';
   term.replaceChildren(document.createTextNode(text), cursor);
-  screen.scrollTop = screen.scrollHeight;
+  term.scrollTop = term.scrollHeight;
 }
 
 // --- Máquina --------------------------------------------------------------
@@ -206,6 +206,7 @@ function renderDisplay() {
   const pixels = cpu.screen;
   if (display.hidden !== !pixels) {
     display.hidden = !pixels;
+    screen.classList.toggle('gfx', !!pixels);
     if (!pixels) {
       // Al apagarse la pantalla ya no llegan los avisos del ratón: se sueltan
       // los botones para que no queden apretados para el programa siguiente.
@@ -465,8 +466,8 @@ const ROADMAP = [
   ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco, pantalla, ratón)'],
   ['partial', 'Sistema de archivos (sin carpetas todavía)'],
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],
-  ['pending', 'Gestor de ventanas'],
-  ['pending', 'Kit de interfaz gráfica'],
+  ['partial', 'Gestor de ventanas (mover, traer al frente, cerrar; sin cambiar de tamaño)'],
+  ['partial', 'Kit de interfaz gráfica (botones, texto y eventos de clic)'],
   ['pending', 'Editor de texto'],
   ['pending', 'IDE'],
   ['pending', 'Control de versiones'],
