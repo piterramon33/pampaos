@@ -93,7 +93,17 @@ export const MMIO = {
   DISK_CMD: 0xffff0028,    // escribir: 1 = leer del disco a memoria, 2 = escribir de memoria al disco
   DISK_STATUS: 0xffff002c, // leer: 0 = bien, 1 = error en el último comando
   DISK_SIZE: 0xffff0030,   // leer: cantidad de sectores (0 si no hay disco)
+  // Pantalla de 320x200 píxeles, un byte por píxel (índice en la paleta).
+  // La imagen vive en la memoria principal, donde diga VIDEO_ADDR.
+  VIDEO_MODE: 0xffff0040,  // 0 = apagada, 1 = encendida
+  VIDEO_ADDR: 0xffff0044,  // dirección física del primer píxel
+  // Ratón: posición sobre la pantalla y botones (bit 0 = izquierdo, bit 1 = derecho).
+  MOUSE_X: 0xffff0050,
+  MOUSE_Y: 0xffff0054,
+  MOUSE_BTN: 0xffff0058,
 };
+
+export const VIDEO = { WIDTH: 320, HEIGHT: 200 };
 
 export const SECTOR_SIZE = 512;
 

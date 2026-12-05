@@ -1,0 +1,40 @@
+// dibujo: un programa para pintar con el raton.
+// Boton izquierdo pinta (o elige un color de la barra de arriba).
+// Boton derecho termina.
+
+func principal() {
+  var r[3];
+  var color = 14;
+  var i = 0;
+
+  si (pantalla(1) < 0) {
+    escribir("la pantalla esta ocupada por otro programa\n");
+    devolver;
+  }
+
+  // Barra de colores: los 16 basicos, de 20 puntos cada uno.
+  mientras (i < 16) {
+    rect(i * 20, 0, 20, 12, i);
+    i = i + 1;
+  }
+  rect(0, 12, 320, 1, 15);
+  texto(4, 18, 15, "PampaOS: boton izquierdo pinta,");
+  texto(4, 28, 15, "boton derecho termina.");
+  texto(4, 188, 7, "Color:");
+  rect(44, 187, 12, 9, color);
+
+  mientras (1) {
+    raton(r);
+    si (r[2] & 2) { romper; }
+    si (r[2] & 1) {
+      si (r[1] < 12) {
+        color = r[0] / 20;
+        rect(44, 187, 12, 9, color);
+      } sino si (r[1] > 13 && r[1] < 184) {
+        rect(r[0] - 1, r[1] - 1, 3, 3, color);
+      }
+    }
+    ceder();
+  }
+  pantalla(0);
+}

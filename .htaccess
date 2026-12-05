@@ -5,7 +5,7 @@
   ExpiresActive Off
 </IfModule>
 <IfModule mod_headers.c>
-  <FilesMatch "\.(html|js|css|asm|inc|pampa)$">
+  <FilesMatch "\.(html|js|css|asm|inc|pampa|txt)$">
     Header set Cache-Control "no-cache"
     Header unset Expires
   </FilesMatch>

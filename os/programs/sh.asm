@@ -199,6 +199,7 @@ s_help:
     .ascii "  fib                numeros de Fibonacci\n"
     .ascii "  wc ARCHIVO         cuenta lineas, palabras y bytes\n"
     .ascii "  adivina            un juego\n"
+    .ascii "  dibujo             pintar con el raton en la pantalla grafica\n"
     .asciz "Ctrl+C corta el programa en primer plano.\n"
 
 linebuf: .space 64

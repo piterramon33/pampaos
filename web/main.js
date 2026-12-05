@@ -2,8 +2,9 @@
 
 import { buildSystem, compileProgram, installPrograms, makeDisk, SOURCES } from '../src/build.js';
 import { CPU } from '../src/cpu.js';
-import { STATUS } from '../src/isa.js';
+import { STATUS, VIDEO } from '../src/isa.js';
 import * as pfs from '../src/pfs.js';
+import { toImage } from '../src/video.js';
 
 const $ = (id) => document.getElementById(id);
 const term = $('term');
@@ -165,6 +166,7 @@ const FRAME_MS = 10;    // tiempo de CPU real por cuadro
 let lastInstr = 0;
 let lastTime = performance.now();
 let mips = 0;
+let mouseRelease = null; // [x, y, botones] a aplicar cuando termine el cuadro
 
 function frame(now) {
   if (!paused && !cpu.halted) {
@@ -172,6 +174,10 @@ function frame(now) {
     do {
       cpu.run(SLICE);
     } while (!cpu.waiting && !cpu.halted && performance.now() < deadline);
+    if (mouseRelease) {
+      cpu.setMouse(...mouseRelease);
+      mouseRelease = null;
+    }
   }
   if (cpu.halted && cpu.panic && !frame.reported) {
     frame.reported = true;
@@ -184,9 +190,66 @@ function frame(now) {
     renderPanel();
   }
   saveIfNeeded(now, false);
+  renderDisplay();
   render();
   requestAnimationFrame(frame);
 }
+
+// --- Pantalla gráfica y ratón -----------------------------------------------
+
+const display = $('display');
+const displayCtx = display.getContext('2d');
+const displayImage = displayCtx.createImageData(VIDEO.WIDTH, VIDEO.HEIGHT);
+
+// La pantalla aparece cuando un programa la enciende y se va cuando la apaga.
+function renderDisplay() {
+  const pixels = cpu.screen;
+  if (display.hidden !== !pixels) {
+    display.hidden = !pixels;
+    if (!pixels) {
+      // Al apagarse la pantalla ya no llegan los avisos del ratón: se sueltan
+      // los botones para que no queden apretados para el programa siguiente.
+      mouseRelease = null;
+      cpu.setMouse(cpu.mouseX, cpu.mouseY, 0);
+    }
+    dirty = true; // para que la terminal vuelva a acomodar su desplazamiento
+  }
+  if (!pixels) return;
+  toImage(pixels, displayImage);
+  displayCtx.putImageData(displayImage, 0, 0);
+}
+
+function onPointer(e) {
+  const box = display.getBoundingClientRect();
+  if (!box.width || !box.height) return; // la pantalla ya se apagó
+  const x = Math.floor(((e.clientX - box.left) * VIDEO.WIDTH) / box.width);
+  const y = Math.floor(((e.clientY - box.top) * VIDEO.HEIGHT) / box.height);
+  if (e.type === 'pointerdown') mouseRelease = null;
+  if (e.type === 'pointerup' || mouseRelease) {
+    // Soltar el botón se demora hasta que la máquina haya corrido un cuadro:
+    // así un clic muy corto no se pierde entre dos cuadros.
+    mouseRelease = [x, y, e.buttons];
+    cpu.setMouse(x, y, cpu.mouseButtons);
+  } else {
+    cpu.setMouse(x, y, e.buttons);
+  }
+}
+for (const type of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel']) display.addEventListener(type, onPointer);
+display.addEventListener('pointerdown', (e) => display.setPointerCapture(e.pointerId));
+// El clic en la pantalla no le saca el teclado a la máquina.
+display.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  keys.focus({ preventScroll: true });
+});
+// El botón derecho es de la máquina. Si el programa apaga la pantalla con el
+// botón todavía apretado, el menú saldría sobre la terminal: también se evita.
+let menuPending = false;
+document.addEventListener('pointerdown', (e) => { menuPending = e.target === display && e.button === 2; }, true);
+display.addEventListener('contextmenu', (e) => e.preventDefault());
+screen.addEventListener('contextmenu', (e) => {
+  if (menuPending) e.preventDefault();
+  menuPending = false;
+});
 
 // --- Panel ----------------------------------------------------------------
 
@@ -399,7 +462,7 @@ const ROADMAP = [
   ['done', 'Planificador de procesos'],
   ['done', 'Asignador de memoria'],
   ['partial', 'Shell (comandos y argumentos; sin tuberías)'],
-  ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco)'],
+  ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco, pantalla, ratón)'],
   ['partial', 'Sistema de archivos (sin carpetas todavía)'],
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],
   ['pending', 'Gestor de ventanas'],

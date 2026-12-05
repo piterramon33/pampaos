@@ -16,11 +16,11 @@ export const PROGRAMS = [
 ];
 
 // Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
-export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina'];
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo'];
 
 // Archivos fuente que hacen falta para armar el sistema.
 export const SOURCES = [
-  'os/kernel.asm', 'os/lib/sys.inc', 'os/lib/ulib.inc',
+  'os/kernel.asm', 'os/lib/sys.inc', 'os/lib/ulib.inc', 'os/lib/font.txt',
   ...PROGRAMS.map((name) => `os/programs/${name}.asm`),
   ...PAMPA_PROGRAMS.map((name) => `os/programs/${name}.pampa`),
 ];
@@ -47,6 +47,33 @@ function assembleNamed(name, source) {
     e.message = `${name}: ${e.message}`;
     throw e;
   }
+}
+
+// Lee los dibujos de las letras (os/lib/font.txt). Devuelve, para cada
+// carácter del 32 al 126, sus 7 filas como números de 5 bits (el bit más alto
+// es el punto de la izquierda).
+export function parseFont(text) {
+  const glyphs = Array.from({ length: 95 }, () => null);
+  glyphs[0] = [0, 0, 0, 0, 0, 0, 0]; // el espacio
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line === '' || line.startsWith('//')) continue;
+    const code = line.charCodeAt(0);
+    if (line.length !== 1 || code < 33 || code > 126) throw new Error(`font.txt línea ${i + 1}: se esperaba un carácter solo`);
+    if (glyphs[code - 32]) throw new Error(`font.txt línea ${i + 1}: el carácter "${line}" está repetido`);
+    const rows = lines.slice(i + 1, i + 8);
+    if (rows.length !== 7 || rows.some((r) => !/^[#.]{5}$/.test(r))) throw new Error(`font.txt línea ${i + 1}: el dibujo de "${line}" tiene que ser de 7 filas de 5 puntos`);
+    glyphs[code - 32] = rows.map((r) => parseInt(r.replace(/#/g, '1').replace(/\./g, '0'), 2));
+    i += 7;
+  }
+  const missing = glyphs.findIndex((g) => !g);
+  if (missing >= 0) throw new Error(`font.txt: falta el dibujo de "${String.fromCharCode(missing + 32)}"`);
+  return glyphs;
+}
+
+function fontAsm(glyphs) {
+  return `font_data:\n${glyphs.map((rows) => `    .byte ${rows.join(', ')}`).join('\n')}\n`;
 }
 
 // Ensambla un programa de usuario y controla que entre en un proceso.
@@ -88,7 +115,9 @@ export async function buildSystem(read, { extra = {}, pampa = {} } = {}) {
   for (const name of PAMPA_PROGRAMS) programs[name] = compileProgram(name, await read(`os/programs/${name}.pampa`));
   for (const [name, source] of Object.entries(pampa)) programs[name] = compileProgram(name, source);
 
-  const { bytes: image, symbols } = assembleNamed('kernel', await expand('os/kernel.asm', read));
+  // La tabla de letras del kernel se genera a partir de los dibujos.
+  const readKernel = async (path) => (path === 'os/lib/font.inc' ? fontAsm(parseFont(await read('os/lib/font.txt'))) : read(path));
+  const { bytes: image, symbols } = assembleNamed('kernel', await expand('os/kernel.asm', readKernel));
   return { image, symbols, programs };
 }
 

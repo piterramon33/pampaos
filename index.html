@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PampaOS</title>
   <meta name="description" content="Un sistema operativo propio sobre un procesador propio, corriendo en el navegador.">
-  <link rel="stylesheet" href="web/style.css?v=3">
+  <link rel="stylesheet" href="web/style.css?v=4">
 </head>
 <body>
   <header class="top">
@@ -24,6 +24,7 @@
 
   <main class="layout">
     <section class="screen" id="screen" aria-label="Terminal de PampaOS">
+      <canvas id="display" width="320" height="200" aria-label="Pantalla gráfica de la máquina" hidden></canvas>
       <pre id="term" aria-live="polite"></pre>
       <textarea id="keys" aria-label="Entrada de teclado" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
     </section>
@@ -70,6 +71,8 @@
         <li>Operadores: <code>+ - * / %</code>, <code>== != &lt; &lt;= &gt; &gt;=</code>, <code>&amp;&amp; || !</code>, <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code>.</li>
         <li>Consola: <code>escribir(texto)</code>, <code>escribir_num(n)</code>, <code>escribir_car(c)</code>, <code>leer_tecla()</code>.</li>
         <li>Bytes: <code>byte(p, i)</code> y <code>ponerbyte(p, i, v)</code>.</li>
+        <li>Pantalla de 320 por 200: <code>pantalla(1)</code> la enciende y <code>pantalla(0)</code> la apaga; <code>rect(x, y, ancho, alto, color)</code>, <code>punto(x, y, color)</code>, <code>texto(x, y, color, "hola")</code>. Los colores van de 0 a 255; los primeros 16 son los básicos.</li>
+        <li>Ratón: <code>var r[3]; raton(r);</code> deja la posición en <code>r[0]</code> y <code>r[1]</code>, y los botones en <code>r[2]</code>.</li>
         <li>Archivos: <code>abrir(nombre, modo)</code> con modo 0 para leer y 1 para escribir, <code>leer(fd, bufer, n)</code>, <code>grabar(fd, bufer, n)</code>, <code>cerrar(fd)</code>, <code>borrar(nombre)</code>.</li>
         <li>Sistema: <code>tics()</code>, <code>pid()</code>, <code>ejecutar(nombre, args)</code>, <code>esperar(pid)</code>, <code>salir()</code>.</li>
       </ul>
@@ -86,7 +89,7 @@
     // Antes de arrancar, pregunta al servidor si cambió algún módulo. Así un
     // navegador que tenía guardada una versión vieja no mezcla piezas de dos
     // versiones distintas.
-    const modules = ['web/main.js', 'src/build.js', 'src/cpu.js', 'src/isa.js', 'src/asm.js', 'src/pfs.js', 'src/pampa.js'];
+    const modules = ['web/main.js', 'src/build.js', 'src/cpu.js', 'src/isa.js', 'src/asm.js', 'src/pfs.js', 'src/pampa.js', 'src/video.js'];
     await Promise.allSettled(modules.map((url) => fetch(url, { cache: 'no-cache' })));
     await import('./web/main.js');
   </script>

@@ -1,6 +1,6 @@
 // Emulador del procesador P32 (ver isa.js para el conjunto de instrucciones).
 
-import { CAUSE, CR, MMIO, SECTOR_SIZE, SP, STATUS } from './isa.js';
+import { CAUSE, CR, MMIO, SECTOR_SIZE, SP, STATUS, VIDEO } from './isa.js';
 
 const FLAGS = STATUS.Z | STATUS.LT | STATUS.LTU;
 const PEND_TIMER = 1;
@@ -26,6 +26,9 @@ export class CPU {
     this.onConsole = onConsole;
     this.disk = null;            // Uint8Array con el contenido del disco
     this.onDiskWrite = () => {}; // aviso al anfitrión de que el disco cambió
+    this.mouseX = 0;             // el ratón es del anfitrión: no cambia con reset()
+    this.mouseY = 0;
+    this.mouseButtons = 0;
     this._fault = new Fault();
     this.reset();
   }
@@ -39,6 +42,22 @@ export class CPU {
   // run() puede terminar en medio de una llamada al sistema.
   get diskSettled() {
     return this.halted || this.waiting || (this.status & STATUS.USER) !== 0;
+  }
+
+  // Los píxeles de la pantalla (un byte cada uno), o null si está apagada o
+  // el kernel la apuntó fuera de la memoria.
+  get screen() {
+    const size = VIDEO.WIDTH * VIDEO.HEIGHT;
+    const addr = this.videoAddr >>> 0;
+    if (this.videoMode !== 1 || addr + size > this.memSize) return null;
+    return this.m8.subarray(addr, addr + size);
+  }
+
+  // Posición del ratón sobre la pantalla y botones apretados.
+  setMouse(x, y, buttons) {
+    this.mouseX = Math.max(0, Math.min(VIDEO.WIDTH - 1, x | 0));
+    this.mouseY = Math.max(0, Math.min(VIDEO.HEIGHT - 1, y | 0));
+    this.mouseButtons = buttons & 3;
   }
 
   reset() {
@@ -59,6 +78,8 @@ export class CPU {
     this.diskSector = 0;
     this.diskAddr = 0;
     this.diskStatus = 0;
+    this.videoMode = 0;
+    this.videoAddr = 0;
   }
 
   // Ejecuta un comando de disco. Nunca lanza: un pedido inválido deja
@@ -183,6 +204,11 @@ export class CPU {
       case MMIO.TIMER: return this.timerPeriod;
       case MMIO.DISK_STATUS: return this.diskStatus;
       case MMIO.DISK_SIZE: return this.disk ? Math.floor(this.disk.length / SECTOR_SIZE) : 0;
+      case MMIO.VIDEO_MODE: return this.videoMode;
+      case MMIO.VIDEO_ADDR: return this.videoAddr;
+      case MMIO.MOUSE_X: return this.mouseX;
+      case MMIO.MOUSE_Y: return this.mouseY;
+      case MMIO.MOUSE_BTN: return this.mouseButtons;
       default: return 0;
     }
   }
@@ -199,6 +225,8 @@ export class CPU {
       case MMIO.DISK_SECTOR: this.diskSector = value; break;
       case MMIO.DISK_ADDR: this.diskAddr = value; break;
       case MMIO.DISK_CMD: this._diskCommand(value); break;
+      case MMIO.VIDEO_MODE: this.videoMode = value === 1 ? 1 : 0; break;
+      case MMIO.VIDEO_ADDR: this.videoAddr = value; break;
     }
   }
 

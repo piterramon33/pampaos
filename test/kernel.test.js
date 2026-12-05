@@ -4,7 +4,7 @@ import { boot } from './helpers.js';
 
 test('arranca y llega al prompt', async () => {
   const m = await boot();
-  assert.match(m.out, /^PampaOS 0\.2/);
+  assert.match(m.out, /^PampaOS 0\.3/);
   assert.match(m.out, /pampa> $/);
 });
 

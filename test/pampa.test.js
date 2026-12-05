@@ -320,7 +320,7 @@ test('la ayuda de la shell se muestra entera', async () => {
   const m = await boot();
   const out = m.command('ayuda');
   assert.match(out, /Comandos internos:/);
-  assert.match(out, /adivina +un juego\nCtrl\+C corta el programa en primer plano\.\npampa> $/);
+  assert.match(out, /dibujo +pintar con el raton en la pantalla grafica\nCtrl\+C corta el programa en primer plano\.\npampa> $/);
 });
 
 // --- Programas del sistema escritos en Pampa --------------------------------

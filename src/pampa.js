@@ -56,9 +56,11 @@ const SYSCALLS = {
   borrar: [16, 1],
   entrada_dir: [17, 2],
   disco_libre: [18, 0],
+  pantalla: [19, 1],
+  raton: [22, 1],
 };
 // Las que se resuelven con código propio en lugar de una llamada al sistema.
-const SPECIAL = { escribir_num: 1, byte: 2, ponerbyte: 3 };
+const SPECIAL = { escribir_num: 1, byte: 2, ponerbyte: 3, rect: 4, texto: 5, punto: 6 };
 
 export const BUILTINS = [...Object.keys(SYSCALLS), ...Object.keys(SPECIAL)];
 
@@ -434,6 +436,18 @@ function generate({ globals, funcs }) {
       expr(args[2]);
       emit('POP r1');
       emit('SB r0, [r1]');
+    } else if (name === 'rect' || name === 'texto' || name === 'punto') {
+      // Las llamadas de dibujo reciben un puntero a la lista de sus datos:
+      // se arma en la pila. punto(x, y, c) es un rectángulo de 1 por 1.
+      count(name === 'rect' ? 5 : name === 'texto' ? 4 : 3);
+      const one = { t: 'num', v: 1 };
+      const list = name === 'punto' ? [args[0], args[1], one, one, args[2]] : args;
+      emit(`ADDI r14, r14, ${-4 * list.length}`);
+      list.forEach((a, i) => { expr(a); emit(`SW r0, [r14+${4 * i}]`); });
+      emit('MOV r1, r14');
+      emit(`LI r0, ${name === 'texto' ? 21 : 20}`);
+      emit('SYSCALL');
+      emit(`ADDI r14, r14, ${4 * list.length}`);
     } else {
       const f = funcsByName.get(name);
       if (!f) throw new PampaError(`la función "${name}" no está definida`, line);

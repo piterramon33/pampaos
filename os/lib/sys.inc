@@ -22,5 +22,12 @@
 .equ SYS_READDIR, 17  ; r1 = indice, r2 = bufer de 24 bytes (nombre[20], tamano); 1 en uso, 0 vacia, -1 no hay mas
 .equ SYS_DISKFREE, 18 ; devuelve los sectores libres (de 512 bytes)
 
+; Pantalla de 320x200 y raton. En estas llamadas r1 apunta a una lista de
+; numeros de 32 bits en la memoria del programa.
+.equ SYS_GFX, 19      ; r1 = 1 pide la pantalla y la enciende, 0 la devuelve; 0 o -1 si la tiene otro
+.equ SYS_RECT, 20     ; r1 -> x, y, ancho, alto, color: pinta un rectangulo (recortado a la pantalla)
+.equ SYS_TEXT, 21     ; r1 -> x, y, color, texto: escribe hasta 63 caracteres con la letra del sistema (6x8)
+.equ SYS_MOUSE, 22    ; r1 -> lugar para 3 numeros: x, y, botones (bit 0 izquierdo, bit 1 derecho)
+
 ; SYS_SPAWN acepta en r2 un texto de argumentos (hasta 63 caracteres) o 0.
 ; Todo programa arranca con r1 apuntando a sus argumentos.

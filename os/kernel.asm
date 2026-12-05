@@ -25,6 +25,25 @@
 .equ DISK_CMD,    0xFFFF0028
 .equ DISK_STATUS, 0xFFFF002C
 .equ DISK_SIZE,   0xFFFF0030
+.equ VIDEO_MODE,  0xFFFF0040
+.equ VIDEO_ADDR,  0xFFFF0044
+.equ MOUSE_X,     0xFFFF0050
+.equ MOUSE_Y,     0xFFFF0054
+.equ MOUSE_BTN,   0xFFFF0058
+
+; Pantalla: los ultimos 64 KB de la memoria quedan para la imagen.
+.equ FB_ADDR,   0x3F0000
+.equ SCREEN_W,  320
+.equ SCREEN_H,  200
+.equ COORD_MAX, 0x8000        ; coordenadas y tamanos mas grandes se descartan
+.equ TEXT_MAX,  64            ; largo de un texto en pantalla, con el 0 final
+
+; Superficie de dibujo: donde estan los pixeles y de que tamano es. Todas las
+; rutinas de dibujo reciben una y recortan contra ella.
+.equ S_BASE,    0
+.equ S_W,       4
+.equ S_H,       8
+.equ S_STRIDE,  12            ; bytes entre una fila y la siguiente
 
 .equ RAM_TOP,   0x400000      ; 4 MB de memoria fisica
 .equ QUANTUM,   20000         ; ciclos de CPU por turno
@@ -90,9 +109,9 @@ _start:
     MTC ivt, r1
 
     ; El monticulo es un unico bloque libre desde el final del kernel
-    ; hasta el final de la memoria. Cabecera de bloque: [tamano, siguiente].
+    ; hasta donde empieza la pantalla. Cabecera de bloque: [tamano, siguiente].
     LI r1, kernel_end
-    LI r2, RAM_TOP
+    LI r2, FB_ADDR
     SUB r2, r2, r1
     SW r2, [r1]
     LI r3, 0
@@ -350,6 +369,14 @@ sys_entry:
     JEQ sys_readdir
     CMPI r0, SYS_DISKFREE
     JEQ sys_diskfree
+    CMPI r0, SYS_GFX
+    JEQ sys_gfx
+    CMPI r0, SYS_RECT
+    JEQ sys_rect
+    CMPI r0, SYS_TEXT
+    JEQ sys_text
+    CMPI r0, SYS_MOUSE
+    JEQ sys_mouse
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -835,6 +862,261 @@ diskfree_next:
     JMP diskfree_loop
 
 ; ------------------------------------------------------------
+; Pantalla y raton
+;
+; Un solo proceso a la vez es dueno de la pantalla. Las rutinas de dibujo
+; escriben con los permisos del kernel, asi que el recorte contra la
+; superficie no es un adorno: es lo que impide que un programa pise memoria
+; ajena pasando coordenadas absurdas.
+; ------------------------------------------------------------
+
+; sys_gfx: r1 = 1 pide la pantalla (la limpia y la enciende), 0 la devuelve.
+sys_gfx:
+    LI r4, gfx_owner
+    LW r5, [r4]
+    CMPI r1, 0
+    JEQ gfx_off
+    CMPI r1, 1
+    JNE sys_err
+    CMPI r5, 0
+    JEQ gfx_claim
+    CMP r5, r8
+    JNE sys_err               ; la tiene otro proceso
+gfx_claim:
+    SW r8, [r4]
+    LI r9, screen_surface
+    LI r1, 0
+    LI r2, 0
+    LI r3, SCREEN_W
+    LI r4, SCREEN_H
+    LI r5, 0
+    CALL draw_rect
+    LI r1, VIDEO_ADDR
+    LI r2, FB_ADDR
+    SW r2, [r1]
+    LI r1, VIDEO_MODE
+    LI r2, 1
+    SW r2, [r1]
+    JMP sys_ok
+gfx_off:
+    CMP r5, r8
+    JNE sys_err
+    CALL gfx_release
+    JMP sys_ok
+
+; gfx_release: apaga la pantalla y la deja sin dueno. Usa r1 y r2.
+gfx_release:
+    LI r1, gfx_owner
+    LI r2, 0
+    SW r2, [r1]
+    LI r1, VIDEO_MODE
+    SW r2, [r1]
+    RET
+
+; sys_rect: r1 -> x, y, ancho, alto, color.
+sys_rect:
+    LI r4, gfx_owner
+    LW r4, [r4]
+    CMP r4, r8
+    JNE sys_err
+    MOV r2, r1
+    LI r3, 20
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r6, r0
+    LW r1, [r6]
+    LW r2, [r6+4]
+    LW r3, [r6+8]
+    LW r4, [r6+12]
+    LW r5, [r6+16]
+    LI r9, screen_surface
+    CALL draw_rect
+    JMP sys_ok
+
+; sys_text: r1 -> x, y, color, texto.
+sys_text:
+    LI r4, gfx_owner
+    LW r4, [r4]
+    CMP r4, r8
+    JNE sys_err
+    MOV r2, r1
+    LI r3, 16
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r6, r0
+    LW r10, [r6]              ; r10 = x
+    LW r11, [r6+4]            ; r11 = y
+    LW r12, [r6+8]            ; r12 = color
+    LW r1, [r6+12]
+    LI r2, textbuf
+    LI r3, TEXT_MAX
+    CALL copy_user_str
+    CMPI r0, 0
+    JNE sys_err
+    ; Con coordenadas absurdas no hay nada que mostrar, y asi las sumas
+    ; de mas abajo no pueden desbordar.
+    LI r0, COORD_MAX
+    CMP r10, r0
+    JGT sys_ok
+    CMP r11, r0
+    JGT sys_ok
+    LI r0, -COORD_MAX
+    CMP r10, r0
+    JLT sys_ok
+    CMP r11, r0
+    JLT sys_ok
+    LI r9, screen_surface
+    LI r13, textbuf
+sys_text_loop:
+    LB r1, [r13]
+    CMPI r1, 0
+    JEQ sys_ok
+    CALL draw_char
+    ADDI r10, r10, 6
+    ADDI r13, r13, 1
+    JMP sys_text_loop
+
+; sys_mouse: r1 -> lugar para x, y, botones.
+sys_mouse:
+    MOV r2, r1
+    LI r3, 12
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    LI r1, MOUSE_X
+    LW r2, [r1]
+    SW r2, [r0]
+    LI r1, MOUSE_Y
+    LW r2, [r1]
+    SW r2, [r0+4]
+    LI r1, MOUSE_BTN
+    LW r2, [r1]
+    SW r2, [r0+8]
+    JMP sys_ok
+
+; draw_rect: pinta un rectangulo en la superficie r9.
+; r1 = x, r2 = y, r3 = ancho, r4 = alto, r5 = color. Usa r0 a r7.
+draw_rect:
+    LI r0, COORD_MAX
+    CMP r3, r0
+    JLE dr_w_ok
+    MOV r3, r0
+dr_w_ok:
+    CMP r4, r0
+    JLE dr_h_ok
+    MOV r4, r0
+dr_h_ok:
+    CMPI r3, 0
+    JLE dr_done
+    CMPI r4, 0
+    JLE dr_done
+    CMP r1, r0
+    JGT dr_done
+    CMP r2, r0
+    JGT dr_done
+    LI r0, -COORD_MAX
+    CMP r1, r0
+    JLT dr_done
+    CMP r2, r0
+    JLT dr_done
+    ADD r3, r1, r3            ; r3 = x final (sin incluir)
+    ADD r4, r2, r4            ; r4 = y final (sin incluir)
+    CMPI r1, 0
+    JGE dr_x0
+    LI r1, 0
+dr_x0:
+    CMPI r2, 0
+    JGE dr_y0
+    LI r2, 0
+dr_y0:
+    LW r0, [r9+S_W]
+    CMP r3, r0
+    JLE dr_x1
+    MOV r3, r0
+dr_x1:
+    LW r0, [r9+S_H]
+    CMP r4, r0
+    JLE dr_y1
+    MOV r4, r0
+dr_y1:
+    CMP r1, r3
+    JGE dr_done
+    CMP r2, r4
+    JGE dr_done
+    LW r0, [r9+S_STRIDE]
+    MUL r6, r2, r0
+    LW r7, [r9+S_BASE]
+    ADD r6, r6, r7
+    ADD r6, r6, r1            ; r6 = primer pixel de la fila
+    SUB r3, r3, r1            ; r3 = pixeles por fila
+dr_row:
+    MOV r7, r6
+    MOV r1, r3
+dr_px:
+    SB r5, [r7]
+    ADDI r7, r7, 1
+    ADDI r1, r1, -1
+    CMPI r1, 0
+    JNE dr_px
+    ADD r6, r6, r0
+    ADDI r2, r2, 1
+    CMP r2, r4
+    JLT dr_row
+dr_done:
+    RET
+
+; draw_char: dibuja el caracter r1 en la superficie r9, con la esquina de
+; arriba a la izquierda en (r10, r11) y el color r12. El fondo no se toca.
+; Usa r0 a r6.
+draw_char:
+    ADDI r1, r1, -32
+    CMPI r1, 0
+    JLT dc_done
+    CMPI r1, 94
+    JGT dc_done
+    LI r0, 7
+    MUL r1, r1, r0
+    LI r0, font_data
+    ADD r1, r1, r0            ; r1 = filas del dibujo
+    LI r2, 0                  ; r2 = fila
+dc_row:
+    LB r3, [r1]
+    LI r4, 0                  ; r4 = columna
+dc_col:
+    LI r0, 16
+    AND r0, r3, r0
+    CMPI r0, 0
+    JEQ dc_next
+    ADD r5, r10, r4
+    ADD r6, r11, r2
+    LW r0, [r9+S_W]           ; comparar sin signo descarta tambien los negativos
+    CMP r5, r0
+    JGEU dc_next
+    LW r0, [r9+S_H]
+    CMP r6, r0
+    JGEU dc_next
+    LW r0, [r9+S_STRIDE]
+    MUL r6, r6, r0
+    ADD r6, r6, r5
+    LW r0, [r9+S_BASE]
+    ADD r6, r6, r0
+    SB r12, [r6]
+dc_next:
+    LI r0, 1
+    SHL r3, r3, r0
+    ADDI r4, r4, 1
+    CMPI r4, 5
+    JLT dc_col
+    ADDI r1, r1, 1
+    ADDI r2, r2, 1
+    CMPI r2, 7
+    JLT dc_row
+dc_done:
+    RET
+
+; ------------------------------------------------------------
 ; Acceso a la memoria del proceso que llama (r8 = su PCB)
 ; ------------------------------------------------------------
 
@@ -1165,6 +1447,13 @@ pcb_of:
 ; la entrada. Todas las formas de terminar un proceso pasan por aca.
 proc_free:
     PUSH r1
+    LI r4, gfx_owner          ; si tenia la pantalla, se apaga y queda libre
+    LW r4, [r4]
+    CMP r4, r1
+    JNE proc_free_nogfx
+    CALL gfx_release
+    LW r1, [sp]
+proc_free_nogfx:
     LI r4, ftable
     LI r5, NFILES
 proc_free_files:
@@ -1496,7 +1785,7 @@ name_idle:  .asciz "idle"
 name_sh:    .asciz "sh"
 str_empty:  .byte 0
 
-str_banner:     .asciz "PampaOS 0.2 - kernel P32\n"
+str_banner:     .asciz "PampaOS 0.3 - kernel P32\n"
 str_nodisk:     .asciz "No hay un disco PFS valido. Sistema detenido.\n"
 str_noboot:     .asciz "No se pudo cargar idle o sh desde el disco. Sistema detenido.\n"
 str_nl:         .asciz "\n"
@@ -1514,6 +1803,12 @@ str_ps_ready:   .asciz "    listo       "
 str_ps_blocked: .asciz "    bloqueado   "
 
     .align 4
+gfx_owner:  .word 0           ; PCB del proceso dueno de la pantalla, o 0
+screen_surface:
+    .word FB_ADDR, SCREEN_W, SCREEN_H, SCREEN_W
+.include "os/lib/font.inc"
+    .align 4
+textbuf:    .space TEXT_MAX
 namebuf:    .space 24
 argbuf:     .space ARG_MAX
 ftable:     .space NFILES*F_SIZE
