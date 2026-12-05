@@ -1,0 +1,44 @@
+// wc ARCHIVO: cuenta las lineas, las palabras y los bytes de un archivo.
+
+func principal(args) {
+  si (byte(args, 0) == 0) {
+    escribir("uso: wc ARCHIVO\n");
+    devolver;
+  }
+  var fd = abrir(args, 0);
+  si (fd < 0) {
+    escribir("no existe ese archivo\n");
+    devolver;
+  }
+
+  var buf[64];          // 64 numeros = 256 bytes
+  var lineas = 0;
+  var palabras = 0;
+  var total = 0;
+  var en_palabra = 0;
+  mientras (1) {
+    var n = leer(fd, buf, 256);
+    si (n <= 0) { romper; }
+    var i = 0;
+    mientras (i < n) {
+      var c = byte(buf, i);
+      si (c == '\n') { lineas = lineas + 1; }
+      si (c == ' ' || c == '\n' || c == '\t') {
+        en_palabra = 0;
+      } sino si (!en_palabra) {
+        en_palabra = 1;
+        palabras = palabras + 1;
+      }
+      i = i + 1;
+    }
+    total = total + n;
+  }
+  cerrar(fd);
+
+  escribir_num(lineas);
+  escribir(" lineas, ");
+  escribir_num(palabras);
+  escribir(" palabras, ");
+  escribir_num(total);
+  escribir(" bytes\n");
+}

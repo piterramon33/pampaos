@@ -195,6 +195,10 @@ s_help:
     .ascii "  rm ARCHIVO         borra un archivo\n"
     .ascii "  df                 espacio libre en el disco\n"
     .ascii "  hola, contar, primos, crash, bucle\n"
+    .ascii "Escritos en Pampa, el lenguaje de PampaOS:\n"
+    .ascii "  fib                numeros de Fibonacci\n"
+    .ascii "  wc ARCHIVO         cuenta lineas, palabras y bytes\n"
+    .ascii "  adivina            un juego\n"
     .asciz "Ctrl+C corta el programa en primer plano.\n"
 
 linebuf: .space 64

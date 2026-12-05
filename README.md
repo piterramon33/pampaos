@@ -17,6 +17,8 @@ En la terminal de PampaOS: `ayuda`, `ps`, `mem`, `tics`, `hola`, `primos`, `bg c
 
 Archivos: `ls`, `escribir nota hola mundo`, `cat nota`, `cp nota copia`, `rm nota`, `df`. Lo que guardes sigue ahí al recargar la página: el disco se guarda en tu navegador.
 
+Programas escritos en Pampa, el lenguaje propio: `fib`, `wc nota`, `adivina`. Debajo de la terminal hay un cuadro para escribir un programa, compilarlo y ejecutarlo.
+
 Como es un sitio estático, se puede publicar tal cual en cualquier hosting (GitHub Pages, Hostinger, etc.).
 
 ## Qué hay hoy
@@ -31,7 +33,7 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 | Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas con argumentos en primer y segundo plano. Falta: tuberías, redirección, variables, guiones |
 | Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado, temporizador y disco de 1 MB. Falta: pantalla gráfica, red |
 | Sistema de archivos | En parte | `os/kernel.asm`, `src/pfs.js` | PFS: archivos con nombre en un disco persistente; abrir, leer, escribir, borrar, listar. Falta: carpetas, agregar al final de un archivo, permisos, fechas |
-| Lenguaje y compilador | Pendiente | | Va a generar código para P32 |
+| Lenguaje y compilador | En parte | `src/pampa.js` | Pampa: enteros, variables, arreglos, funciones con recursión, `si`/`mientras`, textos y llamadas al sistema. Genera código P32. El compilador corre en el navegador o en Node, no dentro de PampaOS. Falta: estructuras, tipos, varios archivos, optimización |
 | Gestor de ventanas y kit de interfaz | Pendiente | | Necesita la pantalla gráfica |
 | Editor de texto e IDE | Pendiente | | |
 | Control de versiones | Pendiente | | |
@@ -51,10 +53,11 @@ src/isa.js       conjunto de instrucciones de P32 (lo comparten emulador y ensam
 src/cpu.js       emulador
 src/asm.js       ensamblador
 src/pfs.js       el sistema de archivos visto desde afuera: crea el disco e instala los programas
-src/build.js     ensambla el kernel y los programas, y arma el disco
+src/pampa.js     compilador del lenguaje Pampa a ensamblador de P32
+src/build.js     ensambla el kernel, compila y ensambla los programas, y arma el disco
 os/kernel.asm    kernel
 os/lib/          números de llamadas al sistema y rutinas comunes de los programas
-os/programs/     shell, utilidades de archivos y programas de ejemplo
+os/programs/     shell, utilidades y ejemplos, en ensamblador (.asm) y en Pampa (.pampa)
 web/, index.html página con la terminal y el panel de la máquina
 test/            pruebas (node --test)
 ```
@@ -83,7 +86,36 @@ test/            pruebas (node --test)
 - Al terminar un proceso, el kernel cierra los archivos que haya dejado abiertos. Un archivo abierto no se puede borrar ni reemplazar.
 - La página guarda el disco en el navegador (IndexedDB) y reinstala los programas del sistema en cada arranque.
 
+### El lenguaje Pampa
+
+```
+func fib(n) {
+  si (n < 2) { devolver n; }
+  devolver fib(n - 1) + fib(n - 2);
+}
+
+func principal(args) {
+  var i = 0;
+  mientras (i < 20) {
+    escribir_num(fib(i));
+    escribir(" ");
+    i = i + 1;
+  }
+}
+```
+
+- Todos los valores son enteros de 32 bits con signo. Un texto entre comillas vale la dirección donde está guardado.
+- `var x = 1;` define una variable y `var t[10];` un arreglo de números (`t[i]`). Hay variables globales y locales.
+- Control: `si` / `sino`, `mientras`, `romper`, `continuar`, `devolver`. `&&` y `||` no evalúan el lado derecho si no hace falta.
+- Funciones que trae el lenguaje: `escribir`, `escribir_num`, `escribir_car`, `leer_tecla`, `byte`, `ponerbyte`, `abrir`, `leer`, `grabar`, `cerrar`, `borrar`, `entrada_dir`, `disco_libre`, `tics`, `pid`, `ejecutar`, `esperar`, `matar`, `ceder`, `memoria_libre`, `salir`.
+- El compilador (`src/pampa.js`) tiene tres pasos: separa el texto en símbolos, arma el árbol del programa y genera ensamblador de P32, que pasa por el ensamblador de siempre. Los errores dicen la línea.
+- Cada función controla al entrar que quede pila: una recursión sin fin termina con un mensaje en lugar de pisar el programa.
+
 ## Límites conocidos
+
+- El compilador de Pampa no corre dentro de PampaOS: un proceso tiene 16 KB y no alcanza. El código que genera no está optimizado, y un programa compilado no puede pasar de 12 KB.
+- Pampa no revisa los índices de los arreglos ni los punteros: un error ahí lo frena la protección de memoria del kernel, o rompe los datos del propio programa.
+- Compilar un programa desde la página reinicia la máquina, porque el kernel tiene que volver a leer el disco.
 
 - El sistema de archivos es plano (sin carpetas), con hasta 64 archivos y 1 MB en total. Escribir un archivo lo reemplaza entero.
 - Hasta 8 archivos abiertos a la vez entre todos los procesos, y programas de hasta 12 KB.

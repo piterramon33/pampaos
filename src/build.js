@@ -6,6 +6,7 @@
 // el kernel los carga.
 
 import { assemble } from './asm.js';
+import { compile } from './pampa.js';
 import * as pfs from './pfs.js';
 
 export const PROGRAMS = [
@@ -14,10 +15,14 @@ export const PROGRAMS = [
   'hola', 'contar', 'primos', 'crash', 'bucle',
 ];
 
+// Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina'];
+
 // Archivos fuente que hacen falta para armar el sistema.
 export const SOURCES = [
   'os/kernel.asm', 'os/lib/sys.inc', 'os/lib/ulib.inc',
   ...PROGRAMS.map((name) => `os/programs/${name}.asm`),
+  ...PAMPA_PROGRAMS.map((name) => `os/programs/${name}.pampa`),
 ];
 
 // El kernel no carga programas más grandes que esto (PROG_MAX en kernel.asm).
@@ -44,11 +49,34 @@ function assembleNamed(name, source) {
   }
 }
 
+// Ensambla un programa de usuario y controla que entre en un proceso.
+function assembleProgram(name, source) {
+  const { bytes } = assembleNamed(name, source);
+  if (bytes.length > MAX_PROGRAM_SIZE) {
+    throw new Error(`${name}: ocupa ${bytes.length} bytes y el máximo es ${MAX_PROGRAM_SIZE}`);
+  }
+  return bytes;
+}
+
+// Compila un programa escrito en Pampa. Devuelve los bytes listos para
+// guardar en el disco.
+export function compileProgram(name, source) {
+  let asm;
+  try {
+    asm = compile(source);
+  } catch (e) {
+    e.message = `${name}: ${e.message}`;
+    throw e;
+  }
+  return assembleProgram(name, asm);
+}
+
 // read(ruta) devuelve el texto de un archivo del proyecto.
-// extra permite agregar programas desde código fuente: { nombre: fuente }.
+// extra permite agregar programas en ensamblador: { nombre: fuente }.
+// pampa permite agregar programas en Pampa: { nombre: fuente }.
 // Devuelve { image, symbols, programs }: la imagen del kernel, sus símbolos
 // y los programas ensamblados como { nombre: bytes }.
-export async function buildSystem(read, { extra = {} } = {}) {
+export async function buildSystem(read, { extra = {}, pampa = {} } = {}) {
   const sources = {};
   for (const name of PROGRAMS) sources[name] = await expand(`os/programs/${name}.asm`, read);
   for (const [name, source] of Object.entries(extra)) {
@@ -56,13 +84,9 @@ export async function buildSystem(read, { extra = {} } = {}) {
   }
 
   const programs = {};
-  for (const [name, source] of Object.entries(sources)) {
-    const { bytes } = assembleNamed(name, source);
-    if (bytes.length > MAX_PROGRAM_SIZE) {
-      throw new Error(`${name}: ocupa ${bytes.length} bytes y el máximo es ${MAX_PROGRAM_SIZE}`);
-    }
-    programs[name] = bytes;
-  }
+  for (const [name, source] of Object.entries(sources)) programs[name] = assembleProgram(name, source);
+  for (const name of PAMPA_PROGRAMS) programs[name] = compileProgram(name, await read(`os/programs/${name}.pampa`));
+  for (const [name, source] of Object.entries(pampa)) programs[name] = compileProgram(name, source);
 
   const { bytes: image, symbols } = assembleNamed('kernel', await expand('os/kernel.asm', read));
   return { image, symbols, programs };

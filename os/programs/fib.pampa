@@ -1,0 +1,16 @@
+// fib: los primeros numeros de Fibonacci, calculados con recursion.
+
+func fib(n) {
+  si (n < 2) { devolver n; }
+  devolver fib(n - 1) + fib(n - 2);
+}
+
+func principal() {
+  var i = 0;
+  mientras (i < 20) {
+    escribir_num(fib(i));
+    escribir(" ");
+    i = i + 1;
+  }
+  escribir("\n");
+}

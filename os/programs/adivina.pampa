@@ -1,0 +1,45 @@
+// adivina: un juego. La maquina piensa un numero y hay que adivinarlo.
+
+// Lee un numero del teclado, mostrando lo que se escribe. Termina con Enter.
+// Devuelve -1 si no se escribio ningun digito.
+func leer_numero() {
+  var n = 0;
+  var digitos = 0;
+  mientras (1) {
+    var c = leer_tecla();
+    si (c == '\n') { romper; }
+    si (c >= '0' && c <= '9' && digitos < 4) {
+      escribir_car(c);
+      n = n * 10 + (c - '0');
+      digitos = digitos + 1;
+    }
+  }
+  escribir("\n");
+  si (digitos == 0) { devolver 0 - 1; }
+  devolver n;
+}
+
+func principal() {
+  // Los tics del reloj dependen de cuanto tardo la persona en escribir el
+  // comando: alcanzan como numero al azar para un juego.
+  // Se usan solo los 16 bits bajos para que la cuenta nunca dé negativa.
+  var secreto = ((tics() & 0xFFFF) * 7919 + 13) % 100 + 1;
+  var intentos = 0;
+  escribir("Pense un numero del 1 al 100.\n");
+  mientras (1) {
+    escribir("Cual es? ");
+    var n = leer_numero();
+    si (n < 0) { continuar; }
+    intentos = intentos + 1;
+    si (n < secreto) {
+      escribir("Mas alto.\n");
+    } sino si (n > secreto) {
+      escribir("Mas bajo.\n");
+    } sino {
+      romper;
+    }
+  }
+  escribir("Adivinaste en ");
+  escribir_num(intentos);
+  escribir(" intentos.\n");
+}

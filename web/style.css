@@ -81,6 +81,40 @@ button:focus-visible, .screen:focus-within { outline: 2px solid var(--accent); o
 .procs td { padding: 1px 0; font-family: var(--mono); font-size: 12px; }
 .note { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
 
+.code { margin-top: 36px; max-width: 980px; }
+.code p { margin: 0 0 14px; color: var(--muted); }
+.code textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  font: 14px/1.5 var(--mono);
+  color: var(--text);
+  background: #0b0d0a;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  resize: vertical;
+  tab-size: 2;
+}
+.code textarea:focus-visible, .code input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.code-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+.code-bar label { color: var(--muted); font-size: 14px; }
+.code-bar input {
+  width: 14em;
+  padding: 7px 10px;
+  font: 14px var(--mono);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.code .code-status { min-height: 1.5em; margin: 12px 0 0; font-family: var(--mono); font-size: 14px; color: var(--ok); white-space: pre-wrap; }
+.code .code-status.error { color: var(--accent); }
+.code details { margin-top: 10px; color: var(--muted); font-size: 14px; }
+.code summary { cursor: pointer; color: var(--text); }
+.code li { margin: 6px 0; }
+.code code { font-family: var(--mono); color: var(--text); }
+
 .roadmap { margin-top: 36px; max-width: 980px; }
 .roadmap p { margin: 0 0 14px; color: var(--muted); }
 .roadmap ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px 24px; }

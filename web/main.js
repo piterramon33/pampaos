@@ -1,6 +1,6 @@
 // Interfaz web: ensambla el sistema, crea la máquina y conecta la terminal.
 
-import { buildSystem, installPrograms, makeDisk, SOURCES } from '../src/build.js';
+import { buildSystem, compileProgram, installPrograms, makeDisk, SOURCES } from '../src/build.js';
 import { CPU } from '../src/cpu.js';
 import { STATUS } from '../src/isa.js';
 import * as pfs from '../src/pfs.js';
@@ -297,6 +297,99 @@ $('btn-format').addEventListener('click', () => {
   keys.focus({ preventScroll: true });
 });
 
+// --- Programar en Pampa -----------------------------------------------------
+
+const SAMPLE = `// Tabla de multiplicar. Probalo en la terminal: miprog 7
+func numero(texto) {
+  var n = 0;
+  var i = 0;
+  mientras (byte(texto, i) >= '0' && byte(texto, i) <= '9') {
+    n = n * 10 + byte(texto, i) - '0';
+    i = i + 1;
+  }
+  devolver n;
+}
+
+func principal(args) {
+  var n = numero(args);
+  si (n == 0) { n = 3; }
+  var i = 1;
+  mientras (i <= 10) {
+    escribir_num(n); escribir(" x "); escribir_num(i);
+    escribir(" = "); escribir_num(n * i); escribir("\\n");
+    i = i + 1;
+  }
+}
+`;
+// Nombres que no se pueden pisar: los comandos de la shell (nunca llegarían
+// a ejecutarse) y los programas del sistema (se reinstalan en cada arranque).
+const SHELL_COMMANDS = ['ayuda', 'ps', 'mem', 'tics', 'bg', 'matar'];
+const SOURCE_KEY = 'pampaos-fuente';
+
+const codeSrc = $('code-src');
+const codeName = $('code-name');
+
+function storage(action) {
+  try { return action(localStorage); } catch { return null; }
+}
+
+codeSrc.value = storage((s) => s.getItem(SOURCE_KEY)) ?? SAMPLE;
+codeName.value = storage((s) => s.getItem(`${SOURCE_KEY}-nombre`)) ?? 'miprog';
+
+function codeStatus(message, isError) {
+  $('code-status').textContent = message;
+  $('code-status').classList.toggle('error', Boolean(isError));
+}
+
+// Tab escribe dos espacios en lugar de saltar al control siguiente.
+codeSrc.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+  e.preventDefault();
+  codeSrc.setRangeText('  ', codeSrc.selectionStart, codeSrc.selectionEnd, 'end');
+});
+
+$('btn-compile').addEventListener('click', () => {
+  if (!system) return;
+  const name = codeName.value.trim();
+  storage((s) => { s.setItem(SOURCE_KEY, codeSrc.value); s.setItem(`${SOURCE_KEY}-nombre`, name); });
+  if (!/^[a-z][a-z0-9_]{0,18}$/.test(name)) {
+    codeStatus('El nombre tiene que empezar con una letra y usar solo minúsculas, números y guion bajo (hasta 19 caracteres).', true);
+    return;
+  }
+  if (SHELL_COMMANDS.includes(name) || Object.hasOwn(system.programs, name)) {
+    codeStatus(`"${name}" ya es un comando o un programa del sistema. Elegí otro nombre.`, true);
+    return;
+  }
+  let bytes;
+  try {
+    bytes = compileProgram(name, codeSrc.value);
+  } catch (e) {
+    codeStatus(`No compila. ${e.message}`, true);
+    return;
+  }
+  // El kernel trabaja con su propia copia de la tabla del disco: para agregar
+  // un archivo desde afuera hay que esperar a que termine lo que esté
+  // haciendo, escribir, y reiniciar la máquina para que lo vuelva a leer.
+  for (let i = 0; i < 1000 && !cpu.diskSettled; i++) cpu.run(1000);
+  if (!cpu.diskSettled) {
+    codeStatus('La máquina está ocupada con el disco. Probá de nuevo en un momento.', true);
+    return;
+  }
+  const copy = disk.slice();
+  try {
+    pfs.write(copy, name, bytes);
+  } catch (e) {
+    codeStatus(`No se pudo guardar: ${e.message}. Borrá archivos con rm o usá "Formatear disco".`, true);
+    return;
+  }
+  disk = copy;
+  cpu.attachDisk(disk);
+  saveDisk();
+  frame.reported = false;
+  reset();
+  codeStatus(`Listo: "${name}" ocupa ${bytes.length} bytes y está en el disco. La máquina se reinició; escribí ${name} en la terminal.`, false);
+});
+
 // --- Hoja de ruta ---------------------------------------------------------
 
 const ROADMAP = [
@@ -308,7 +401,7 @@ const ROADMAP = [
   ['partial', 'Shell (comandos y argumentos; sin tuberías)'],
   ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco)'],
   ['partial', 'Sistema de archivos (sin carpetas todavía)'],
-  ['pending', 'Lenguaje y compilador'],
+  ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],
   ['pending', 'Gestor de ventanas'],
   ['pending', 'Kit de interfaz gráfica'],
   ['pending', 'Editor de texto'],
