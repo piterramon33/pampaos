@@ -101,6 +101,12 @@ button:focus-visible, .screen:focus-within { outline: 2px solid var(--accent); o
 }
 #display[hidden] { display: none; }
 
+.net { margin-top: 36px; max-width: 980px; }
+.net p { margin: 0 0 14px; color: var(--muted); }
+.net code { font-family: var(--mono); color: var(--text); }
+#term2 { height: 132px; overflow-y: auto; margin: 0; padding: 12px 14px; font: 13px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; background: #0b0d0a; border: 1px solid var(--line); border-radius: 8px; }
+.net-stats { color: var(--muted); font: 13px var(--mono); font-variant-numeric: tabular-nums; }
+
 .code { margin-top: 36px; max-width: 980px; }
 .code p { margin: 0 0 14px; color: var(--muted); }
 .code textarea {

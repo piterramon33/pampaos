@@ -75,7 +75,7 @@ export const CR = {
   badaddr: 9,  // dirección que provocó una falla de memoria
 };
 
-export const CAUSE = { SYSCALL: 1, TIMER: 2, KEYBOARD: 3, ILLEGAL: 4, MEMORY: 5, DIVZERO: 6 };
+export const CAUSE = { SYSCALL: 1, TIMER: 2, KEYBOARD: 3, ILLEGAL: 4, MEMORY: 5, DIVZERO: 6, NET: 7 };
 
 export const STATUS = { IE: 1, USER: 2, Z: 0x100, LT: 0x200, LTU: 0x400 };
 
@@ -101,7 +101,17 @@ export const MMIO = {
   MOUSE_X: 0xffff0050,
   MOUSE_Y: 0xffff0054,
   MOUSE_BTN: 0xffff0058,
+
+  // Placa de red. Una trama es un bloque de hasta 256 bytes; el primero dice
+  // a qué máquina va. Cuando llega una, la placa interrumpe.
+  NET_ADDR: 0xffff0060,    // leer: dirección de esta máquina en la red (0 = sin red)
+  NET_TX_ADDR: 0xffff0064, // escribir: dirección física de la trama a enviar
+  NET_TX_LEN: 0xffff0068,  // escribir: largo de la trama; al escribirlo sale
+  NET_RX_LEN: 0xffff006c,  // leer: largo de la próxima trama recibida, o 0 si no hay
+  NET_RX_ADDR: 0xffff0070, // escribir: dirección física donde copiarla; la saca de la cola
 };
+
+export const NET = { FRAME_MAX: 256, QUEUE: 16 };
 
 export const VIDEO = { WIDTH: 320, HEIGHT: 200 };
 

@@ -17,7 +17,10 @@ export const PROGRAMS = [
 ];
 
 // Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
-export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd'];
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador'];
+
+// El sitio de ejemplo que viene en el disco (os/sitio/): lo entrega `servidor`.
+export const SITE = ['index.htm', 'red.htm', 'pampa.htm'];
 
 // Paquetes que vienen en el disco sin instalar, como archivos NOMBRE.paq.
 // Sus fuentes están en os/paquetes/: los de "pampa" se compilan y los de
@@ -34,6 +37,7 @@ export const SOURCES = [
   ...PROGRAMS.map((name) => `os/programs/${name}.asm`),
   ...PAMPA_PROGRAMS.map((name) => `os/programs/${name}.pampa`),
   ...PACKAGES.flatMap((p) => [...p.pampa.map((name) => `os/paquetes/${name}.pampa`), ...p.text.map((name) => `os/paquetes/${name}`)]),
+  ...SITE.map((name) => `os/sitio/${name}`),
 ];
 
 // El kernel no carga programas más grandes que esto (PROG_MAX en kernel.asm).
@@ -141,6 +145,12 @@ export async function buildSystem(read, { extra = {}, pampa = {} } = {}) {
     for (const file of sources) files[file] = compileProgram(file, await read(`os/paquetes/${file}.pampa`));
     for (const file of text) files[file] = (await read(`os/paquetes/${file}`)).replace(/\r\n/g, '\n');
     programs[`${name}.paq`] = pack({ name, version, needs, files });
+  }
+
+  for (const name of SITE) {
+    const text = (await read(`os/sitio/${name}`)).replace(/\r\n/g, '\n');
+    if (/[^\n\x20-\x7e]/.test(text)) throw new Error(`os/sitio/${name}: solo letras sin acentos (ASCII)`);
+    programs[name] = Uint8Array.from(text, (c) => c.charCodeAt(0));
   }
 
   // La tabla de letras del kernel se genera a partir de los dibujos.

@@ -21,6 +21,8 @@ Programas escritos en Pampa, el lenguaje propio: `fib`, `wc nota`, `adivina`. De
 
 Base de datos: `bd crear gente nombre edad`, `bd agregar gente Ana 31`, `bd ver gente donde edad > 30`. Con `bd` solo se entra a escribir órdenes hasta `salir`.
 
+Red: en la página corre una segunda máquina con un servidor web. `navegador 2/` la visita; adentro, un número sigue un enlace, `atras` vuelve y `salir` termina. Para servir desde la tuya: `bg servidor` y `navegador 1/`.
+
 Ventanas: `bg contador` y `bg reloj` abren cada uno una ventana; se arrastran por el título, un clic las trae al frente y la x las cierra.
 
 Pantalla gráfica: `dibujo` enciende la pantalla de 320 por 200 y deja pintar con el ratón (botón derecho para salir).
@@ -33,11 +35,11 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 |---|---|---|---|
 | Emulador de CPU | Hecho | `src/cpu.js`, `src/isa.js` | 32 bits, 16 registros, 42 instrucciones, modo kernel y usuario, interrupciones, protección de memoria por base y límite |
 | Ensamblador | Hecho | `src/asm.js` | Dos pasadas, etiquetas, expresiones, directivas de datos, errores con número de línea |
-| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 31 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
+| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 35 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
 | Planificador de procesos | Hecho | `os/kernel.asm` (`schedule`) | Round-robin con desalojo por temporizador, proceso idle, bloqueo por teclado y por espera |
 | Asignador de memoria | Hecho | `os/kernel.asm` (`kmalloc`, `kfree`) | First-fit con lista de libres ordenada y fusión de bloques contiguos |
 | Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas con argumentos en primer y segundo plano. Falta: tuberías, redirección, variables, guiones |
-| Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado, temporizador, disco de 1 MB, pantalla de 320x200 con 256 colores y ratón. Falta: red, sonido |
+| Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado, temporizador, disco de 1 MB, pantalla de 320x200 con 256 colores , ratón y placa de red. Falta: sonido |
 | Sistema de archivos | En parte | `os/kernel.asm`, `src/pfs.js` | PFS: archivos con nombre en un disco persistente; abrir, leer, escribir, borrar, listar. Falta: carpetas, agregar al final de un archivo, permisos, fechas |
 | Lenguaje y compilador | En parte | `src/pampa.js` | Pampa: enteros, variables, arreglos, funciones con recursión, `si`/`mientras`, textos y llamadas al sistema. Genera código P32. El compilador corre en el navegador o en Node, no dentro de PampaOS. Falta: estructuras, tipos, varios archivos, optimización |
 | Gestor de ventanas | En parte | `os/kernel.asm` (`wm_*`) | Hasta 6 ventanas con marco y título, cada una con su propia superficie. Se arrastran, un clic las trae al frente y se cierran con su botón. Una ventana puede pedir el teclado. Falta: cambiar de tamaño, minimizar, puntero propio |
@@ -47,7 +49,9 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 | Control de versiones | En parte | `os/programs/vc.pampa` | `vc`, escrito en Pampa: guarda versiones de un archivo con un mensaje, las lista, las muestra, compara y vuelve a una anterior. Falta: varios archivos en un mismo cambio, ramas, fusiones, guardar solo las diferencias, compartir entre máquinas |
 | Gestor de paquetes | En parte | `os/programs/paq.pampa`, `src/paq.js` | `paq`, escrito en Pampa: instala, actualiza y quita paquetes con dependencias, sin pisar archivos ajenos. Los paquetes vienen en el disco. Falta: traerlos de un repositorio (no hay red todavía), firmas, rangos de versiones, instalar solo las dependencias que falten |
 | Base de datos | En parte | `os/programs/bd.pampa` | `bd`, escrito en Pampa: tablas con columnas, agregar, ver, contar, cambiar y borrar filas con una condición (`donde COL OP VALOR`), y cambios que no dejan la tabla a medias. Falta: índices, tipos de columna, varias condiciones, ordenar, unir tablas, transacciones, y que otros programas la usen sin pasar por `bd` |
-| Protocolo de red, servidor web y navegador | Pendiente | | Van a funcionar dentro de una red simulada entre máquinas P32; un sitio estático no puede abrir puertos reales |
+| Protocolo de red | En parte | `src/net.js`, `os/kernel.asm` (`net_*`), `os/programs/servidor.pampa` | Placa de red y concentrador simulados, paquetes con puertos y suma de control en el kernel, y encima un protocolo propio de pedido y respuesta con acuses y repeticiones. Anda con un cable que pierde, repite y daña una de cada diez tramas (está probado con esa proporción; con un cable mucho peor una página puede quedar a medias y el navegador lo avisa). No es TCP/IP ni sale a Internet. Falta: conexiones, nombres de máquina, más de un puerto por proceso, control de congestión |
+| Servidor web | En parte | `os/programs/servidor.pampa` | `servidor`, escrito en Pampa: entrega los archivos del disco a otra máquina o a la misma. Falta: hablar HTTP, atender más de un pedido a la vez, elegir qué archivos se publican, páginas armadas por un programa |
+| Navegador | En parte | `os/programs/navegador.pampa` | `navegador`, escrito en Pampa: de texto, en la terminal. Pide una página, entiende títulos, párrafos, listas y enlaces, sigue enlaces por número y vuelve atrás. Falta: imágenes, estilos, formularios, guiones, páginas de más de 8000 bytes, mostrarlo en una ventana |
 | Cifrado y blockchain | Pendiente | | Van a ser educativos: no sirven para proteger secretos ni dinero reales |
 | Motor de videojuegos | Pendiente | | |
 | Hipervisor | Pendiente | | Varias máquinas P32 invitadas dentro de una anfitriona |
@@ -63,12 +67,14 @@ src/asm.js       ensamblador
 src/pfs.js       el sistema de archivos visto desde afuera: crea el disco e instala los programas
 src/pampa.js     compilador del lenguaje Pampa a ensamblador de P32
 src/paq.js       arma los archivos de paquete (.paq)
+src/net.js       concentrador que une las placas de red de varias máquinas
 src/video.js     paleta de colores y paso de la pantalla de la máquina a la página
 src/build.js     ensambla el kernel, compila y ensambla los programas, y arma el disco
 os/kernel.asm    kernel
 os/lib/          números de llamadas al sistema, rutinas comunes de los programas y dibujos de las letras (font.txt)
 os/programs/     shell, utilidades y ejemplos, en ensamblador (.asm) y en Pampa (.pampa)
 os/paquetes/     lo que traen los paquetes que vienen en el disco
+os/sitio/        las páginas de ejemplo que entrega el servidor web
 web/, index.html página con la terminal y el panel de la máquina
 test/            pruebas (node --test)
 ```
@@ -153,6 +159,18 @@ bd tirar gente
 - Agregar, cambiar y borrar arman la tabla nueva en `bd.tmp` y al final la renombran. Si el disco se llena, una fila no entra o matan al programa, la tabla queda como estaba (está probado).
 - Una tabla con renglones que no coinciden con sus columnas se informa como dañada y no se toca.
 
+### La red
+
+Tiene tres capas, todas propias:
+
+- **El cable** (`src/net.js`). Cada máquina tiene una placa de red con una dirección del 1 al 254. Un concentrador mira el primer byte de cada trama y la entrega a esa máquina. Para las pruebas puede perder, repetir o dañar tramas.
+- **Los paquetes** (kernel). Una trama lleva máquina y puerto de destino y de origen, una suma de control y hasta 240 bytes. El kernel descarta las dañadas y las que van a un puerto que nadie abrió, y guarda hasta 4 por puerto. Un proceso abre un puerto (`red_abrir`), manda (`red_enviar`) y recibe con un plazo en tics (`red_recibir`); mientras espera no gasta CPU. No hay garantía de entrega: eso es de la capa de arriba.
+- **El protocolo de páginas** (`servidor` y `navegador`, en Pampa). El navegador manda un pedido con la ruta. El servidor contesta en bloques de 200 bytes numerados y espera el acuse de cada uno antes de mandar el siguiente; si no llega, lo repite. El navegador descarta lo repetido y vuelve a pedir si nadie contesta. Una dirección se escribe `p://2/red.htm` o `2/red.htm`: máquina y archivo.
+
+El navegador entiende un subconjunto de HTML: `title`, `h1` a `h3`, `p`, `br`, `ul`, `ol`, `li`, `div`, `a href` y las entidades `&amp;`, `&lt;`, `&gt;`, `&quot;` y `&nbsp;`. Lo demás se saltea, y lo que hay dentro de `script` y `style` no se muestra. Un archivo que no es HTML se muestra tal cual.
+
+El servidor entrega cualquier archivo del disco de su máquina: una página nueva se hace con `escribir` o con el editor. En la página web, la máquina 2 arranca sola con `bg servidor`, y su disco no se guarda.
+
 ### El lenguaje Pampa
 
 ```
@@ -193,6 +211,11 @@ func principal(args) {
 - `paq` solo instala paquetes que ya están en el disco: no hay red de donde bajarlos. No instala solo las dependencias (dice cuál falta), y las versiones son un número entero.
 - `bd` no tiene índices: cada consulta lee la tabla entera, y cada cambio la escribe entera de nuevo (agregar una fila a una tabla de 2000 también). Las tablas tienen de 1 a 8 columnas, nombre de hasta 16 letras y filas de hasta 250 letras; los valores no pueden llevar tabuladores ni saltos de línea, y un valor entre comillas no puede llevar comillas. No hay tipos: una columna puede mezclar números y textos, y un texto comparado con un número se compara como texto. Un número de más de 9 cifras también se compara como texto. `cambiar` sin `donde` cambia todas las filas, sin pedir confirmación. Una sola condición por orden, sin ordenar ni unir tablas.
 - Un solo `bd` puede estar guardando a la vez, porque todos usan `bd.tmp`: al segundo se le rechaza el cambio con el mensaje de "no se pudo guardar" y ninguna de las dos tablas se daña (está probado), pero hay que repetir la orden.
+- La red existe solo entre las máquinas P32 de una misma pestaña: no hay Internet, ni TCP/IP, ni HTTP, ni nombres de máquina. Un sitio estático no puede abrir puertos reales.
+- Un proceso tiene un solo puerto, y entre todos hay 8. Cada puerto guarda hasta 4 paquetes sin leer; los que llegan de más se pierden.
+- El servidor atiende un pedido por vez: mientras tanto los otros navegadores esperan y vuelven a pedir. Entrega todos los archivos del disco, también los programas, y no hay forma de limitarlo. Manda de a un bloque por acuse, así que una página de 8000 bytes son 41 idas y vueltas.
+- El navegador muestra páginas de hasta 8000 bytes y hasta 20 enlaces por página, con direcciones de hasta 43 letras. No tiene imágenes, estilos, formularios ni guiones, y corre en la terminal, no en una ventana. Nada va cifrado.
+- La máquina 2 de la página no tiene teclado ni pantalla gráfica: solo se ve su consola, y se le puede pedir lo que haya en su disco de arranque.
 - Si se cierra la página mientras un programa está escribiendo un archivo, ese archivo puede quedar incompleto.
 - Dos pestañas abiertas a la vez comparten el mismo disco guardado: queda lo de la última que guardó.
 - El emulador rinde entre 14 y 16 millones de instrucciones por segundo (medido en Node y en el navegador). Pintar la pantalla entera con un rectángulo lleva menos de medio millón de instrucciones.

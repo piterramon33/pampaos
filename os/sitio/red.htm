@@ -1,0 +1,31 @@
+<html>
+<head><title>Como viaja una pagina</title></head>
+<body>
+<h1>Como viaja una pagina</h1>
+<p>Las maquinas P32 estan unidas por un concentrador. Cada una tiene una
+placa de red y un numero: esta red no usa nombres.</p>
+<h2>El paquete</h2>
+<p>El kernel arma cada paquete con seis bytes adelante: maquina de destino,
+maquina de origen, puerto de destino, puerto de origen y una suma de
+control de dos bytes. Atras van hasta 240 bytes de datos. Si la suma no
+coincide al llegar, el paquete se descarta: nadie avisa.</p>
+<h2>El pedido</h2>
+<p>El navegador abre un puerto cualquiera y le manda al puerto 80 de la
+otra maquina un paquete <b>P</b> con el nombre de la pagina. El servidor
+abre el archivo y lo manda en bloques de 200 bytes: los bloques <b>D</b> y,
+al final, un bloque <b>F</b>.</p>
+<h2>Cuando algo se pierde</h2>
+<p>Por cada bloque el navegador contesta con un acuse, <b>A</b>. El servidor
+no manda el bloque siguiente hasta recibirlo, y si no llega en 100 tics
+manda el mismo bloque otra vez. Si lo que se perdio fue el acuse, el
+navegador recibe un bloque repetido: lo reconoce por el numero, no lo
+agrega a la pagina y repite el acuse.</p>
+<p>Asi la pagina llega entera y en orden aunque el cable pierda, repita o
+dane paquetes. Es lento: un bloque por vez. Los protocolos de verdad mandan
+varios bloques juntos y ajustan la espera segun la red.</p>
+<h2>Lo que no es</h2>
+<p>No es TCP/IP ni HTTP, y no sale a Internet: es un protocolo propio que
+solo existe entre maquinas P32 dentro de esta pagina.</p>
+<p><a href="index.htm">Volver al inicio</a></p>
+</body>
+</html>

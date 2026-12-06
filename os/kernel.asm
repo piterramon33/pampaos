@@ -30,6 +30,29 @@
 .equ MOUSE_X,     0xFFFF0050
 .equ MOUSE_Y,     0xFFFF0054
 .equ MOUSE_BTN,   0xFFFF0058
+.equ NET_ADDR,    0xFFFF0060
+.equ NET_TX_ADDR, 0xFFFF0064
+.equ NET_TX_LEN,  0xFFFF0068
+.equ NET_RX_LEN,  0xFFFF006C
+.equ NET_RX_ADDR, 0xFFFF0070
+
+; Red
+.equ NPORT,     8             ; puertos abiertos a la vez
+.equ NQ,        4             ; paquetes en espera por puerto
+.equ NET_HDR,   6
+.equ NET_DATA,  240           ; datos por paquete
+.equ NET_FRAME, 246
+.equ Q_LEN,     0
+.equ Q_SRC,     4
+.equ Q_DATA,    8
+.equ Q_SIZE,    248
+.equ N_PORT,    0             ; 0 = entrada libre
+.equ N_OWNER,   4
+.equ N_COUNT,   8
+.equ N_HEAD,    12
+.equ N_SRC,     16            ; de donde vino el ultimo paquete entregado
+.equ N_Q,       20
+.equ N_SIZE,    1012          ; 20 + NQ * Q_SIZE
 
 ; Pantalla: los ultimos 64 KB de la memoria quedan para la imagen.
 .equ FB_ADDR,   0x3F0000
@@ -98,6 +121,7 @@
 .equ P_BASE,    76
 .equ P_LIMIT,   80
 .equ P_NAME,    84            ; nombre del programa, 20 bytes
+.equ P_WAIT,    104           ; tic en que vence su espera de red, o 0
 .equ P_SIZE,    112
 
 .equ ST_FREE,    0
@@ -109,6 +133,7 @@
 .equ CAUSE_KBD,     3
 .equ CAUSE_ILLEGAL, 4
 .equ CAUSE_MEMORY,  5
+.equ CAUSE_NET,     7
 
 ; Sistema de archivos PFS (el formato esta descripto en src/pfs.js)
 .equ SECTOR,       512
@@ -223,6 +248,8 @@ trap:
     JEQ timer_irq
     CMPI r2, CAUSE_KBD
     JEQ kbd_irq
+    CMPI r2, CAUSE_NET
+    JEQ net_irq
     JMP fault
 
 ; Vuelve al proceso apuntado por cur_pcb.
@@ -266,6 +293,7 @@ timer_irq:
     ADDI r2, r2, 1
     SW r2, [r1]
     CALL wm_tick              ; raton y redibujo de las ventanas
+    CALL net_timeouts         ; esperas de red vencidas
 
 schedule:
     LI r1, cur_pcb
@@ -435,6 +463,14 @@ sys_entry:
     JEQ sys_wkeys
     CMPI r0, SYS_RENAME
     JEQ sys_rename
+    CMPI r0, SYS_NOPEN
+    JEQ sys_nopen
+    CMPI r0, SYS_NSEND
+    JEQ sys_nsend
+    CMPI r0, SYS_NRECV
+    JEQ sys_nrecv
+    CMPI r0, SYS_NSRC
+    JEQ sys_nsrc
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -601,6 +637,383 @@ sys_memfree_loop:
 sys_ticks:
     LI r1, ticks
     LW r0, [r1]
+    JMP sys_ret
+
+; ------------------------------------------------------------
+; Red
+; Una trama lleva: maquina de destino, maquina de origen, puerto de
+; destino, puerto de origen, suma de control (2 bytes) y hasta NET_DATA
+; bytes de datos. La suma cubre todo lo demas y el largo. El origen lo
+; pone el kernel: un programa no puede hacerse pasar por otro.
+; Cada proceso puede tener un puerto, con lugar para NQ paquetes.
+; ------------------------------------------------------------
+
+; net_sum: r1 = trama, r2 = largo -> r0 = suma de 16 bits (sin los bytes 4 y 5)
+net_sum:
+    MOV r0, r2
+    LI r5, 0
+    LI r3, 0
+ns_loop:
+    CMP r3, r2
+    JGE ns_done
+    CMPI r3, 4
+    JEQ ns_next
+    CMPI r3, 5
+    JEQ ns_next
+    ADD r4, r1, r3
+    LB r4, [r4]
+    ADD r0, r0, r4
+    ADD r5, r5, r0            ; segunda suma: nota si dos bytes cambian de lugar
+ns_next:
+    ADDI r3, r3, 1
+    JMP ns_loop
+ns_done:
+    LI r3, 8
+    SHL r5, r5, r3
+    XOR r0, r0, r5
+    LI r3, 0xFFFF
+    AND r0, r0, r3
+    RET
+
+; net_find: r1 = numero de puerto (0 busca una entrada libre) -> r0 = entrada o 0
+net_find:
+    LI r0, net_ports
+    LI r2, NPORT
+nf_loop:
+    LW r3, [r0+N_PORT]
+    CMP r3, r1
+    JEQ nf_done
+    ADDI r0, r0, N_SIZE
+    ADDI r2, r2, -1
+    CMPI r2, 0
+    JNE nf_loop
+    LI r0, 0
+nf_done:
+    RET
+
+; net_owned: r1 = PCB -> r0 = la entrada de su puerto, o 0 si no abrio ninguno
+net_owned:
+    LI r0, net_ports
+    LI r2, NPORT
+no_loop:
+    LW r3, [r0+N_PORT]
+    CMPI r3, 0
+    JEQ no_next
+    LW r3, [r0+N_OWNER]
+    CMP r3, r1
+    JEQ no_done
+no_next:
+    ADDI r0, r0, N_SIZE
+    ADDI r2, r2, -1
+    CMPI r2, 0
+    JNE no_loop
+    LI r0, 0
+no_done:
+    RET
+
+; net_poll: pasa las tramas que tenga la placa a la cola del puerto que
+; corresponda. Se descartan las que no son para esta maquina, las que
+; tienen mal la suma, las de un puerto que nadie abrio y las que no entran.
+net_poll:
+    LI r1, NET_RX_LEN
+    LW r6, [r1]               ; r6 = largo de la proxima trama
+    CMPI r6, 0
+    JEQ np_done
+    LI r1, NET_RX_ADDR
+    LI r2, net_buf
+    SW r2, [r1]               ; la copia a net_buf y la saca de la placa
+    CMPI r6, NET_HDR
+    JLT net_poll
+    CMPI r6, NET_FRAME
+    JGT net_poll
+    LI r1, NET_ADDR
+    LW r2, [r1]
+    LI r1, net_buf
+    LB r3, [r1]
+    CMP r3, r2
+    JEQ np_mine
+    CMPI r3, 255              ; para todas
+    JNE net_poll
+np_mine:
+    MOV r2, r6
+    CALL net_sum
+    LI r1, net_buf
+    LB r3, [r1+4]
+    LB r4, [r1+5]
+    LI r5, 8
+    SHL r4, r4, r5
+    OR r3, r3, r4
+    CMP r3, r0
+    JNE net_poll              ; llego danada
+    LB r1, [r1+2]
+    CMPI r1, 0
+    JEQ net_poll
+    CALL net_find
+    CMPI r0, 0
+    JEQ net_poll              ; nadie abrio ese puerto
+    LW r2, [r0+N_COUNT]
+    CMPI r2, NQ
+    JGE net_poll              ; cola llena
+    LW r3, [r0+N_HEAD]
+    ADD r3, r3, r2
+    LI r4, NQ
+    MOD r3, r3, r4
+    LI r4, Q_SIZE
+    MUL r3, r3, r4
+    ADD r3, r3, r0
+    ADDI r3, r3, N_Q          ; r3 = lugar del paquete en la cola
+    ADDI r2, r2, 1
+    SW r2, [r0+N_COUNT]
+    LI r4, NET_HDR
+    SUB r4, r6, r4            ; r4 = bytes de datos
+    SW r4, [r3+Q_LEN]
+    LI r1, net_buf
+    LB r2, [r1+1]
+    LI r5, 8
+    SHL r2, r2, r5
+    LB r5, [r1+3]
+    OR r2, r2, r5
+    SW r2, [r3+Q_SRC]         ; de donde vino: maquina * 256 + puerto
+    ADDI r1, r1, NET_HDR
+    ADDI r3, r3, Q_DATA
+np_copy:
+    CMPI r4, 0
+    JLE net_poll
+    LB r5, [r1]
+    SB r5, [r3]
+    ADDI r1, r1, 1
+    ADDI r3, r3, 1
+    ADDI r4, r4, -1
+    JMP np_copy
+np_done:
+    RET
+
+; Interrupcion de la placa de red: llego una trama.
+net_irq:
+    CALL net_poll
+    CALL wake_all
+    JMP schedule
+
+; net_timeouts: despierta a los procesos cuya espera de red ya vencio.
+net_timeouts:
+    LI r1, ticks
+    LW r1, [r1]
+    LI r2, proc_table
+    LI r3, NPROC
+nt_loop:
+    LW r4, [r2+P_STATE]
+    CMPI r4, ST_BLOCKED
+    JNE nt_next
+    LW r4, [r2+P_WAIT]
+    CMPI r4, 0
+    JEQ nt_next
+    CMP r1, r4
+    JLT nt_next
+    LI r4, ST_READY
+    SW r4, [r2+P_STATE]
+nt_next:
+    ADDI r2, r2, P_SIZE
+    ADDI r3, r3, -1
+    CMPI r3, 0
+    JNE nt_loop
+    RET
+
+; r1 = puerto de 1 a 127, o 0 para que el kernel elija uno de 128 a 254.
+; Devuelve maquina * 256 + puerto.
+sys_nopen:
+    MOV r9, r1
+    MOV r1, r8
+    CALL net_owned
+    CMPI r0, 0
+    JNE sys_err               ; un puerto por proceso
+    LI r1, NET_ADDR
+    LW r1, [r1]
+    CMPI r1, 0
+    JEQ sys_err               ; la maquina no esta en ninguna red
+    CMPI r9, 0
+    JNE nopen_fixed
+    LI r10, 127
+nopen_try:
+    LI r1, net_next           ; van rotando: uno recien cerrado no se repite enseguida
+    LW r9, [r1]
+    ADDI r9, r9, 1
+    CMPI r9, 255
+    JLT nopen_keep
+    LI r9, 128
+nopen_keep:
+    SW r9, [r1]
+    MOV r1, r9
+    CALL net_find
+    CMPI r0, 0
+    JEQ nopen_free
+    ADDI r10, r10, -1
+    CMPI r10, 0
+    JNE nopen_try
+    JMP sys_err
+nopen_fixed:
+    CMPI r9, 1
+    JLT sys_err
+    CMPI r9, 127
+    JGT sys_err
+    MOV r1, r9
+    CALL net_find
+    CMPI r0, 0
+    JNE sys_err               ; lo tiene otro proceso
+nopen_free:
+    LI r1, 0
+    CALL net_find
+    CMPI r0, 0
+    JEQ sys_err               ; no quedan entradas
+    SW r9, [r0+N_PORT]
+    SW r8, [r0+N_OWNER]
+    LI r1, 0
+    SW r1, [r0+N_COUNT]
+    SW r1, [r0+N_HEAD]
+    LI r1, -1
+    SW r1, [r0+N_SRC]
+    LI r1, NET_ADDR
+    LW r0, [r1]
+    LI r1, 8
+    SHL r0, r0, r1
+    OR r0, r0, r9
+    JMP sys_ret
+
+; r1 = destino (maquina * 256 + puerto), r2 = datos, r3 = cuantos (0 a NET_DATA)
+sys_nsend:
+    MOV r9, r1
+    MOV r10, r3
+    CMPI r3, 0
+    JLT sys_err
+    CMPI r3, NET_DATA
+    JGT sys_err
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r11, r0
+    MOV r1, r8
+    CALL net_owned
+    CMPI r0, 0
+    JEQ sys_err               ; primero hay que abrir un puerto
+    LW r12, [r0+N_PORT]
+    LI r1, net_buf
+    LI r2, 8
+    SHR r3, r9, r2
+    SB r3, [r1]
+    LI r3, NET_ADDR
+    LW r3, [r3]
+    SB r3, [r1+1]
+    SB r9, [r1+2]
+    SB r12, [r1+3]
+    ADDI r2, r1, NET_HDR
+    MOV r3, r10
+nsend_copy:
+    CMPI r3, 0
+    JLE nsend_sum
+    LB r4, [r11]
+    SB r4, [r2]
+    ADDI r11, r11, 1
+    ADDI r2, r2, 1
+    ADDI r3, r3, -1
+    JMP nsend_copy
+nsend_sum:
+    ADDI r10, r10, NET_HDR
+    LI r1, net_buf
+    MOV r2, r10
+    CALL net_sum
+    LI r1, net_buf
+    SB r0, [r1+4]
+    LI r2, 8
+    SHR r0, r0, r2
+    SB r0, [r1+5]
+    LI r2, NET_TX_ADDR
+    SW r1, [r2]
+    LI r2, NET_TX_LEN
+    SW r10, [r2]              ; sale
+    JMP sys_ok
+
+; r1 = bufer, r2 = lugar que tiene, r3 = tics que espera si no hay nada
+; (0 no espera). Devuelve los bytes recibidos, o -1 si no llego nada.
+sys_nrecv:
+    CALL net_poll
+    MOV r1, r8
+    CALL net_owned
+    CMPI r0, 0
+    JEQ nrecv_fail
+    MOV r9, r0
+    LW r4, [r9+N_COUNT]
+    CMPI r4, 0
+    JNE nrecv_take
+    LW r4, [r8+P_REGS+12]
+    CMPI r4, 0
+    JLE nrecv_fail
+    LI r6, ticks
+    LW r6, [r6]
+    LW r5, [r8+P_WAIT]
+    CMPI r5, 0
+    JNE nrecv_wait
+    ADD r5, r6, r4            ; primera vez: anota hasta cuando espera
+    SW r5, [r8+P_WAIT]
+    JMP block_retry
+nrecv_wait:
+    CMP r6, r5
+    JLT block_retry
+nrecv_fail:
+    LI r4, 0
+    SW r4, [r8+P_WAIT]
+    JMP sys_err
+nrecv_take:
+    LI r4, 0
+    SW r4, [r8+P_WAIT]
+    LW r5, [r9+N_HEAD]
+    LI r4, Q_SIZE
+    MUL r10, r5, r4
+    ADD r10, r10, r9
+    ADDI r10, r10, N_Q        ; r10 = el paquete
+    ADDI r5, r5, 1
+    LI r4, NQ
+    MOD r5, r5, r4
+    SW r5, [r9+N_HEAD]
+    LW r4, [r9+N_COUNT]
+    ADDI r4, r4, -1
+    SW r4, [r9+N_COUNT]
+    LW r4, [r10+Q_SRC]
+    SW r4, [r9+N_SRC]
+    LW r2, [r8+P_REGS+4]
+    LW r3, [r8+P_REGS+8]
+    CMPI r3, 0
+    JLT sys_err
+    LW r4, [r10+Q_LEN]
+    CMP r3, r4
+    JLE nrecv_len
+    MOV r3, r4                ; lo que no entra en el bufer se pierde
+nrecv_len:
+    MOV r11, r3
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r1, r0
+    ADDI r10, r10, Q_DATA
+    MOV r3, r11
+nrecv_copy:
+    CMPI r3, 0
+    JLE nrecv_done
+    LB r4, [r10]
+    SB r4, [r1]
+    ADDI r10, r10, 1
+    ADDI r1, r1, 1
+    ADDI r3, r3, -1
+    JMP nrecv_copy
+nrecv_done:
+    MOV r0, r11
+    JMP sys_ret
+
+; Devuelve de donde vino el ultimo paquete recibido: maquina * 256 + puerto.
+sys_nsrc:
+    MOV r1, r8
+    CALL net_owned
+    CMPI r0, 0
+    JEQ sys_err
+    LW r0, [r0+N_SRC]
     JMP sys_ret
 
 ; ------------------------------------------------------------
@@ -2607,6 +3020,22 @@ proc_free_next:
     ADDI r5, r5, -1
     CMPI r5, 0
     JNE proc_free_files
+    LI r4, net_ports          ; su puerto de red queda libre
+    LI r5, NPORT
+proc_free_ports:
+    LW r6, [r4+N_OWNER]
+    CMP r6, r1
+    JNE proc_free_pnext
+    LI r6, 0
+    SW r6, [r4+N_PORT]
+    SW r6, [r4+N_OWNER]
+proc_free_pnext:
+    ADDI r4, r4, N_SIZE
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE proc_free_ports
+    LI r6, 0
+    SW r6, [r1+P_WAIT]
     LW r1, [r1+P_BASE]
     CALL kfree
     POP r1
@@ -2925,7 +3354,7 @@ name_idle:  .asciz "idle"
 name_sh:    .asciz "sh"
 str_empty:  .byte 0
 
-str_banner:     .asciz "PampaOS 0.6 - kernel P32\n"
+str_banner:     .asciz "PampaOS 0.7 - kernel P32\n"
 str_nodisk:     .asciz "No hay un disco PFS valido. Sistema detenido.\n"
 str_noboot:     .asciz "No se pudo cargar idle o sh desde el disco. Sistema detenido.\n"
 str_nl:         .asciz "\n"
@@ -2958,6 +3387,9 @@ wm_drag:    .word 0           ; ventana que se esta arrastrando, o 0
 wm_dx:      .word 0           ; donde la agarro el raton
 wm_dy:      .word 0
 wm_focus:   .word 0           ; ventana que tiene el teclado, o 0 (la terminal)
+net_next:   .word 127         ; ultimo puerto que eligio el kernel
+net_buf:    .space 256        ; la trama que entra o sale
+net_ports:  .space NPORT*N_SIZE
 win_table:  .space NWIN*W_SIZE
 namebuf:    .space 24
 argbuf:     .space ARG_MAX

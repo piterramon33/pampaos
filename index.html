@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PampaOS</title>
   <meta name="description" content="Un sistema operativo propio sobre un procesador propio, corriendo en el navegador.">
-  <link rel="stylesheet" href="web/style.css?v=6">
+  <link rel="stylesheet" href="web/style.css?v=7">
 </head>
 <body>
   <header class="top">
@@ -52,6 +52,16 @@
     </aside>
   </main>
 
+  <section class="net" aria-labelledby="net-title">
+    <h2 id="net-title">Red: la máquina 2</h2>
+    <p>Al lado de tu máquina (la 1) corre otra P32 con el mismo sistema y un disco propio, que no se guarda. Arranca sola un servidor web: escribí <code>navegador 2/</code> en la terminal para visitarla. Las dos hablan por un cable simulado con un protocolo propio; nada de esto sale a Internet.</p>
+    <pre id="term2" aria-label="Consola de la máquina 2"></pre>
+    <div class="code-bar">
+      <button id="btn-reset2" type="button">Reiniciar la máquina 2</button>
+      <span class="net-stats" id="st-net"></span>
+    </div>
+  </section>
+
   <section class="code" aria-labelledby="code-title">
     <h2 id="code-title">Programar en Pampa</h2>
     <p>Pampa es el lenguaje de PampaOS. Escribí un programa, compilalo y ejecutalo en la terminal con su nombre. El compilador corre en tu navegador y genera código para el procesador P32; el programa queda guardado en el disco de la máquina.</p>
@@ -82,6 +92,7 @@
         <li>Editar adentro: al compilar, el fuente queda en el disco como <code>nombre.pampa</code>. Si ninguna línea pasa de 48 letras, se cambia con <code>bg editor nombre.pampa</code> y "Abrir del disco" lo trae de vuelta acá.</li>
         <li>Archivos: <code>abrir(nombre, modo)</code> con modo 0 para leer y 1 para escribir, <code>leer(fd, bufer, n)</code>, <code>grabar(fd, bufer, n)</code>, <code>cerrar(fd)</code>, <code>borrar(nombre)</code>, <code>renombrar(viejo, nuevo)</code>.</li>
         <li>Sistema: <code>tics()</code>, <code>pid()</code>, <code>ejecutar(nombre, args)</code>, <code>esperar(pid)</code>, <code>salir()</code>.</li>
+        <li>Red: <code>red_abrir(puerto)</code> abre un puerto del 1 al 127 (con 0 el sistema elige uno) y devuelve la dirección propia, máquina por 256 más puerto. <code>red_enviar(destino, bufer, n)</code> manda hasta 240 bytes a una dirección así; <code>red_recibir(bufer, max, espera)</code> devuelve cuántos llegaron, o -1 si pasaron los tics de espera; <code>red_origen()</code> dice quién mandó lo último. Los paquetes se pueden perder: no hay reintentos si el programa no los hace.</li>
       </ul>
     </details>
   </section>
@@ -96,7 +107,7 @@
     // Antes de arrancar, pregunta al servidor si cambió algún módulo. Así un
     // navegador que tenía guardada una versión vieja no mezcla piezas de dos
     // versiones distintas.
-    const modules = ['web/main.js', 'src/build.js', 'src/cpu.js', 'src/isa.js', 'src/asm.js', 'src/pfs.js', 'src/pampa.js', 'src/paq.js', 'src/video.js'];
+    const modules = ['web/main.js', 'src/build.js', 'src/cpu.js', 'src/isa.js', 'src/asm.js', 'src/pfs.js', 'src/pampa.js', 'src/paq.js', 'src/video.js', 'src/net.js'];
     await Promise.allSettled(modules.map((url) => fetch(url, { cache: 'no-cache' })));
     await import('./web/main.js');
   </script>

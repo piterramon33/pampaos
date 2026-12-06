@@ -3,6 +3,7 @@
 import { buildSystem, compileProgram, installPrograms, makeDisk, SOURCES } from '../src/build.js';
 import { CPU } from '../src/cpu.js';
 import { STATUS, VIDEO } from '../src/isa.js';
+import { Hub } from '../src/net.js';
 import * as pfs from '../src/pfs.js';
 import { toImage } from '../src/video.js';
 
@@ -42,6 +43,55 @@ function render() {
 const cpu = new CPU({ onConsole: putChar });
 let system = null;
 let paused = false;
+
+// --- Red --------------------------------------------------------------------
+//
+// Al lado de la máquina del visitante (la 1) corre otra igual (la 2), con el
+// mismo sistema y un disco propio que no se guarda. Las une un concentrador.
+// La 2 no tiene teclado: apenas aparece su shell se le escribe la orden que
+// arranca el servidor web.
+
+const term2 = $('term2');
+const hub = new Hub();
+let text2 = '';
+let dirty2 = true;
+let serverStarted = false;
+
+const cpu2 = new CPU({
+  onConsole: (code) => {
+    if (code !== 10 && code < 32) return;
+    text2 += String.fromCharCode(code);
+    if (text2.length > 4000) text2 = text2.slice(text2.indexOf('\n', text2.length - 2000) + 1);
+    dirty2 = true;
+  },
+});
+
+function reset2() {
+  cpu2.reset();
+  cpu2.attachDisk(makeDisk(system.programs));
+  cpu2.loadImage(system.image);
+  hub.attach(cpu2, 2);
+  text2 = '';
+  dirty2 = true;
+  serverStarted = false;
+  reset2.reported = false;
+}
+
+function tick2() {
+  if (!serverStarted && text2.endsWith('pampa> ')) {
+    serverStarted = true;
+    for (const ch of 'bg servidor\n') cpu2.pushKey(ch.charCodeAt(0));
+  }
+  if (cpu2.halted && !reset2.reported) {
+    reset2.reported = true;
+    text2 += `\n*** La máquina 2 se detuvo${cpu2.panic ? `: ${cpu2.panic}` : ''} ***\n`;
+    dirty2 = true;
+  }
+  if (!dirty2) return;
+  dirty2 = false;
+  term2.textContent = text2;
+  term2.scrollTop = term2.scrollHeight;
+}
 
 // --- Disco ----------------------------------------------------------------
 //
@@ -151,12 +201,14 @@ async function start() {
   $('st-image').textContent = `${system.image.length} bytes, ${ms.toFixed(0)} ms`;
   await loadDisk();
   reset();
+  reset2();
   requestAnimationFrame(frame);
 }
 
 function reset() {
   cpu.reset();
   cpu.loadImage(system.image);
+  hub.attach(cpu, 1); // con la cola de la placa vacía
   text = '';
   dirty = true;
 }
@@ -171,9 +223,10 @@ let mouseRelease = null; // [x, y, botones] a aplicar cuando termine el cuadro
 function frame(now) {
   if (!paused && !cpu.halted) {
     const deadline = performance.now() + FRAME_MS;
+    // Las dos máquinas avanzan a la par, para que el tiempo les pase igual.
     do {
-      cpu.run(SLICE);
-    } while (!cpu.waiting && !cpu.halted && performance.now() < deadline);
+      hub.run(SLICE);
+    } while (!(cpu.waiting && (cpu2.waiting || cpu2.halted)) && !cpu.halted && performance.now() < deadline);
     if (mouseRelease) {
       cpu.setMouse(...mouseRelease);
       mouseRelease = null;
@@ -192,6 +245,7 @@ function frame(now) {
   saveIfNeeded(now, false);
   renderDisplay();
   render();
+  tick2();
   requestAnimationFrame(frame);
 }
 
@@ -284,6 +338,8 @@ function renderPanel() {
   const kb = Math.floor(pfs.freeSectors(disk) / 2);
   $('st-disk').textContent = `${kb} KB libres${persistent ? '' : ' (sin guardar)'}`;
   $('st-kbd').textContent = keyboardOwner() ? 'una ventana (Esc lo devuelve)' : 'la terminal';
+  const { sent, delivered } = hub.stats;
+  $('st-net').textContent = `${sent.toLocaleString('es')} tramas enviadas, ${delivered.toLocaleString('es')} entregadas`;
 
   // La forma de la tabla de procesos sale de los símbolos del kernel.
   const rows = [];
@@ -347,6 +403,11 @@ $('btn-pause').addEventListener('click', () => {
 $('btn-reset').addEventListener('click', () => {
   frame.reported = false;
   reset();
+  keys.focus({ preventScroll: true });
+});
+
+$('btn-reset2').addEventListener('click', () => {
+  if (system) reset2();
   keys.focus({ preventScroll: true });
 });
 
@@ -560,9 +621,9 @@ const ROADMAP = [
   ['partial', 'Control de versiones (por archivo, con copias enteras; sin ramas)'],
   ['partial', 'Gestor de paquetes (instala del disco, con dependencias; sin red)'],
   ['partial', 'Base de datos (tablas con filtros; sin índices, tipos ni uniones)'],
-  ['pending', 'Protocolo de red'],
-  ['pending', 'Servidor web'],
-  ['pending', 'Navegador'],
+  ['partial', 'Protocolo de red (propio, entre máquinas P32; no es TCP/IP ni sale a Internet)'],
+  ['partial', 'Servidor web (archivos del disco, un pedido por vez; no habla HTTP)'],
+  ['partial', 'Navegador (de texto, con enlaces; sin imágenes, estilos ni formularios)'],
   ['pending', 'Algoritmo de cifrado'],
   ['pending', 'Blockchain'],
   ['pending', 'Motor de videojuegos'],

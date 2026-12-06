@@ -46,3 +46,9 @@
 
 ; SYS_SPAWN acepta en r2 un texto de argumentos (hasta 63 caracteres) o 0.
 ; Todo programa arranca con r1 apuntando a sus argumentos.
+
+; Red. Un destino o un origen es maquina * 256 + puerto. Un proceso tiene un solo puerto.
+.equ SYS_NOPEN, 31    ; r1 = puerto de 1 a 127, o 0 para que el kernel elija uno (128 a 254); devuelve maquina * 256 + puerto, o -1
+.equ SYS_NSEND, 32    ; r1 = destino, r2 = datos, r3 = cuantos (0 a 240); 0, o -1. No avisa si el paquete se pierde
+.equ SYS_NRECV, 33    ; r1 = bufer, r2 = lugar, r3 = tics que espera (0 no espera); devuelve los bytes, o -1 si no llego nada
+.equ SYS_NSRC, 34     ; devuelve de donde vino el ultimo paquete recibido

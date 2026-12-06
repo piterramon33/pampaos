@@ -20,6 +20,10 @@ export async function boot({ disk, prepare, ...options } = {}) {
   m.cpu.attachDisk(m.disk);
   m.cpu.loadImage(system.image);
 
+  // Cómo avanza el tiempo. Una prueba con varias máquinas en red lo cambia
+  // para que avancen todas a la par.
+  m.step = (cycles) => m.cpu.run(cycles);
+
   // Corre hasta que la salida nueva cumpla la condición.
   m.until = (test, maxCycles = 50_000_000) => {
     const from = m.mark ?? 0;
@@ -28,7 +32,7 @@ export async function boot({ disk, prepare, ...options } = {}) {
     while (!ok()) {
       if (m.cpu.halted) throw new Error(`la máquina se detuvo: ${m.cpu.panic}\n${m.out}`);
       if (m.cpu.cycles >= limit) throw new Error(`no se cumplió la condición esperada. Salida:\n${m.out.slice(from)}`);
-      m.cpu.run(10_000);
+      m.step(10_000);
     }
     return m.out.slice(from);
   };

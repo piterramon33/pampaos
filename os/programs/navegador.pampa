@@ -1,0 +1,445 @@
+// navegador: navegador web de texto.
+//   navegador 2/           la pagina de inicio de la maquina 2
+//   navegador 2/algo.htm   esa pagina (tambien p://2/algo.htm)
+// Muestra la pagina con los enlaces numerados y queda en "ir>": ahi va el
+// numero de un enlace, otra direccion, "atras", "enlaces" o "salir".
+//
+// Entiende un poco de HTML: title, h1 a h3, p, br, ul, li, a href, y
+// &amp; &lt; &gt; &quot; &nbsp;. Lo demas lo saltea. Un archivo que no
+// empieza con "<" se muestra tal cual.
+//
+// El pedido y los bloques van con el protocolo que explica servidor.pampa.
+
+var pag[2048];      // la pagina que se bajo: hasta 8000 bytes
+var total;
+var pk[64];         // el paquete que llega
+var ped[8];         // el pedido, por si hay que repetirlo
+var ak[1];          // el acuse
+var maq;            // donde estamos
+var ruta[6];
+var nmaq;           // a donde se quiere ir
+var nruta[6];
+var hm[8];          // por donde se vino, para "atras"
+var hr[48];
+var nh;
+var enl[220];       // hasta 20 enlaces de 43 letras
+var nenl;
+var abierto;        // se esta adentro de un <a> que quedo anotado
+var oculto;         // se esta adentro de <script> o <style>
+var pal[20];        // la palabra que se esta armando
+var np;
+var pend;           // falta poner un espacio antes de la proxima palabra
+var col;
+var algo;           // se escribio algo desde el ultimo renglon en blanco
+var hueco;          // falta dejar un renglon en blanco antes de lo que siga
+var nom[3];         // nombre de la etiqueta
+var kb[20];
+
+func igual(a, b) {
+  var i = 0;
+  mientras (byte(a, i) == byte(b, i)) {
+    si (byte(a, i) == 0) { devolver 1; }
+    i = i + 1;
+  }
+  devolver 0;
+}
+
+func largo(s) {
+  var i = 0;
+  mientras (byte(s, i) != 0) { i = i + 1; }
+  devolver i;
+}
+
+func copiar(dst, src) {
+  var i = 0;
+  mientras (byte(src, i) != 0) { ponerbyte(dst, i, byte(src, i)); i = i + 1; }
+  ponerbyte(dst, i, 0);
+}
+
+func direccion(m, r) {
+  escribir("p://");
+  escribir_num(m);
+  escribir("/");
+  escribir(r);
+}
+
+// Pide la pagina de (maq, ruta) y la deja en pag. Devuelve 0, o -1 despues
+// de explicar que paso.
+func bajar() {
+  var srv = maq * 256 + 80;
+  var idp = tics() & 255;
+  var n = largo(ruta);
+  var esperado = 0;
+  var sin = 0;        // esperas vencidas seguidas
+  var r;
+  var tipo;
+  var seq;
+  var i;
+  total = 0;
+  ponerbyte(ped, 0, 'P');
+  ponerbyte(ped, 1, idp);
+  ponerbyte(ped, 2, 0);
+  copiar(ped + 3, ruta);
+  ponerbyte(ak, 0, 'A');
+  ponerbyte(ak, 1, idp);
+  red_enviar(srv, ped, n + 3);
+  mientras (1) {
+    r = red_recibir(pk, 240, 150);
+    si (r < 0) {
+      sin = sin + 1;
+      si (esperado == 0) {
+        si (sin > 11) {
+          escribir("navegador: la maquina ");
+          escribir_num(maq);
+          escribir(" no responde\n");
+          devolver -1;
+        }
+        red_enviar(srv, ped, n + 3);
+      } sino si (sin > 12) {
+        escribir("navegador: la pagina llego hasta la mitad y no siguio\n");
+        devolver -1;
+      }
+      continuar;
+    }
+    si (r < 3 || red_origen() != srv || (byte(pk, 1) & 255) != idp) { continuar; }
+    tipo = byte(pk, 0);
+    seq = byte(pk, 2) & 255;
+    si (tipo != 'D' && tipo != 'F' && tipo != 'E') { continuar; }
+    ponerbyte(ak, 2, seq);
+    si (esperado > 0 && seq == ((esperado - 1) & 255)) {
+      red_enviar(srv, ak, 3);       // repetido: se perdio nuestro acuse
+      continuar;
+    }
+    si (seq != (esperado & 255)) { continuar; }
+    sin = 0;
+    si (tipo == 'E') {
+      red_enviar(srv, ak, 3);
+      escribir("navegador: la maquina ");
+      escribir_num(maq);
+      escribir(" dice: ");
+      i = 3;
+      mientras (i < r) {
+        si (byte(pk, i) >= 32 && byte(pk, i) < 127) { escribir_car(byte(pk, i)); }
+        i = i + 1;
+      }
+      escribir("\n");
+      devolver -1;
+    }
+    si (total + r - 3 > 8000) {
+      escribir("navegador: esa pagina es muy grande (mas de 8000 bytes)\n");
+      devolver -1;
+    }
+    i = 3;
+    mientras (i < r) { ponerbyte(pag, total, byte(pk, i)); total = total + 1; i = i + 1; }
+    red_enviar(srv, ak, 3);
+    esperado = esperado + 1;
+    si (tipo == 'F') { devolver 0; }
+  }
+}
+
+// --- mostrar ------------------------------------------------------------
+
+func soltar() {
+  si (np == 0) { devolver; }
+  si (hueco) { escribir("\n"); hueco = 0; }
+  si (col > 0 && col + pend + np > 64) { escribir("\n"); col = 0; }
+  si (col > 0 && pend) { escribir(" "); col = col + 1; }
+  ponerbyte(pal, np, 0);
+  escribir(pal);
+  col = col + np;
+  np = 0;
+  pend = 0;
+  algo = 1;
+}
+
+func letra(c) {
+  si (np >= 64) { soltar(); }
+  ponerbyte(pal, np, c);
+  np = np + 1;
+}
+
+func blanco() {
+  soltar();
+  pend = 1;
+}
+
+func renglon() {
+  soltar();
+  si (col > 0) { escribir("\n"); col = 0; }
+  pend = 0;
+}
+
+func parrafo() {
+  renglon();
+  si (algo) { hueco = 1; algo = 0; }
+}
+
+func frase(s) {
+  var i = 0;
+  mientras (byte(s, i) != 0) {
+    si (byte(s, i) == ' ') { blanco(); } sino { letra(byte(s, i)); }
+    i = i + 1;
+  }
+}
+
+func numero(n) {
+  si (n > 9) { letra('0' + n / 10); }
+  letra('0' + n % 10);
+}
+
+// La pagina tiene en "i" las letras de "s" (sin mirar mayusculas)?
+func sigue(i, s) {
+  var j = 0;
+  var c;
+  mientras (byte(s, j) != 0) {
+    si (i + j >= total) { devolver 0; }
+    c = byte(pag, i + j);
+    si (c >= 'A' && c <= 'Z') { c = c + 32; }
+    si (c != byte(s, j)) { devolver 0; }
+    j = j + 1;
+  }
+  devolver 1;
+}
+
+// Anota a donde lleva un <a ...>. "i" esta despues del nombre de la etiqueta.
+func anotar(i) {
+  var d;
+  var j = 0;
+  var fin = ' ';
+  mientras (i < total && byte(pag, i) != '>') {
+    si (sigue(i, "href=")) {
+      i = i + 5;
+      si (nenl >= 20) { devolver; }
+      d = enl + nenl * 44;
+      si (i < total && (byte(pag, i) == '"' || byte(pag, i) == 39)) { fin = byte(pag, i); i = i + 1; }
+      mientras (i < total && j < 43 && byte(pag, i) != fin && byte(pag, i) != '>' && byte(pag, i) > 32) {
+        ponerbyte(d, j, byte(pag, i));
+        i = i + 1;
+        j = j + 1;
+      }
+      ponerbyte(d, j, 0);
+      si (j > 0) { nenl = nenl + 1; abierto = 1; }
+      devolver;
+    }
+    i = i + 1;
+  }
+}
+
+// Una etiqueta: "i" esta despues del "<". Devuelve donde sigue el texto.
+func etiqueta(i) {
+  var cierre = 0;
+  var j = 0;
+  var c;
+  si (i < total && byte(pag, i) == '/') { cierre = 1; i = i + 1; }
+  mientras (i < total && j < 8) {
+    c = byte(pag, i);
+    si (c >= 'A' && c <= 'Z') { c = c + 32; }
+    si ((c < 'a' || c > 'z') && (c < '0' || c > '9')) { romper; }
+    ponerbyte(nom, j, c);
+    i = i + 1;
+    j = j + 1;
+  }
+  ponerbyte(nom, j, 0);
+  si (igual(nom, "script") || igual(nom, "style")) {
+    oculto = cierre == 0;
+  } sino si (oculto) {
+    j = 0;
+  } sino si (igual(nom, "a")) {
+    si (cierre == 0) {
+      abierto = 0;
+      anotar(i);
+    } sino si (abierto) {
+      letra('[');
+      numero(nenl);
+      letra(']');
+      abierto = 0;
+    }
+  } sino si (igual(nom, "h1")) {
+    si (cierre) { frase(" =="); parrafo(); } sino { parrafo(); frase("== "); }
+  } sino si (igual(nom, "h2") || igual(nom, "h3")) {
+    si (cierre) { frase(" --"); parrafo(); } sino { parrafo(); frase("-- "); }
+  } sino si (igual(nom, "title")) {
+    si (cierre) { frase(" ]"); parrafo(); } sino { parrafo(); frase("[ "); }
+  } sino si (igual(nom, "p") || igual(nom, "ul") || igual(nom, "ol") || igual(nom, "div")) {
+    parrafo();
+  } sino si (igual(nom, "br")) {
+    renglon();
+  } sino si (igual(nom, "li")) {
+    renglon();
+    si (cierre == 0) {
+      si (hueco) { escribir("\n"); hueco = 0; }
+      escribir("  * ");
+      col = 4;
+      algo = 1;
+    }
+  }
+  mientras (i < total && byte(pag, i) != '>') { i = i + 1; }
+  devolver i + 1;
+}
+
+// Un "&algo;": "i" esta en el "&". Devuelve donde sigue el texto.
+func entidad(i) {
+  si (sigue(i, "&amp;")) { letra('&'); devolver i + 5; }
+  si (sigue(i, "&lt;")) { letra('<'); devolver i + 4; }
+  si (sigue(i, "&gt;")) { letra('>'); devolver i + 4; }
+  si (sigue(i, "&quot;")) { letra('"'); devolver i + 6; }
+  si (sigue(i, "&nbsp;")) { blanco(); devolver i + 6; }
+  letra('&');
+  devolver i + 1;
+}
+
+func mostrar() {
+  var i = 0;
+  var c;
+  nenl = 0;
+  abierto = 0;
+  oculto = 0;
+  np = 0;
+  pend = 0;
+  col = 0;
+  algo = 0;
+  hueco = 0;
+  escribir("--- ");
+  direccion(maq, ruta);
+  escribir(" (");
+  escribir_num(total);
+  escribir(" bytes) ---\n");
+  mientras (i < total && (byte(pag, i) & 255) <= 32) { i = i + 1; }
+  si (i < total && byte(pag, i) != '<') {
+    // No es HTML: va tal cual, sin las letras raras.
+    i = 0;
+    mientras (i < total) {
+      c = byte(pag, i) & 255;
+      si (c == 10 || (c >= 32 && c < 127)) { escribir_car(c); col = c != 10; }
+      i = i + 1;
+    }
+    si (col) { escribir("\n"); }
+    devolver;
+  }
+  mientras (i < total) {
+    c = byte(pag, i) & 255;
+    si (c == '<') {
+      i = etiqueta(i + 1);
+    } sino si (oculto) {
+      i = i + 1;
+    } sino si (c == '&') {
+      i = entidad(i);
+    } sino {
+      si (c <= 32) { blanco(); } sino si (c >= 127) { letra('?'); } sino { letra(c); }
+      i = i + 1;
+    }
+  }
+  renglon();
+}
+
+// --- ir de un lado a otro ---------------------------------------------------
+
+// Entiende una direccion y la deja en nmaq y nruta. Devuelve 0 si esta mal.
+func entender(d) {
+  var i = 0;
+  var m = 0;
+  si (byte(d, 0) == 'p' && byte(d, 1) == ':' && byte(d, 2) == '/' && byte(d, 3) == '/') { d = d + 4; }
+  mientras (byte(d, i) >= '0' && byte(d, i) <= '9' && i < 4) { m = m * 10 + byte(d, i) - '0'; i = i + 1; }
+  nmaq = maq;
+  si (i > 0 && (byte(d, i) == 0 || byte(d, i) == '/')) {
+    si (m < 1 || m > 254) { escribir("navegador: las maquinas van de la 1 a la 254\n"); devolver 0; }
+    nmaq = m;
+    d = d + i;
+  }
+  si (byte(d, 0) == '/') { d = d + 1; }
+  si (largo(d) > 19) { escribir("navegador: el nombre de una pagina lleva hasta 19 letras\n"); devolver 0; }
+  copiar(nruta, d);
+  devolver 1;
+}
+
+// Va a (nmaq, nruta). Si no se puede, se queda donde estaba.
+func ir(anotar_paso) {
+  var vm = maq;
+  var vr[6];
+  var i;
+  copiar(vr, ruta);
+  maq = nmaq;
+  copiar(ruta, nruta);
+  si (bajar() < 0) {
+    maq = vm;
+    copiar(ruta, vr);
+    devolver;
+  }
+  si (anotar_paso) {
+    si (nh == 8) {
+      // El mas viejo se olvida.
+      i = 0;
+      mientras (i < 7) { hm[i] = hm[i + 1]; copiar(hr + i * 24, hr + (i + 1) * 24); i = i + 1; }
+      nh = 7;
+    }
+    hm[nh] = vm;
+    copiar(hr + nh * 24, vr);
+    nh = nh + 1;
+  }
+  mostrar();
+}
+
+func orden() {
+  var n = 0;
+  var i = 0;
+  si (igual(kb, "atras")) {
+    si (nh == 0) { escribir("navegador: no hay a donde volver\n"); devolver; }
+    nh = nh - 1;
+    nmaq = hm[nh];
+    copiar(nruta, hr + nh * 24);
+    ir(0);
+    devolver;
+  }
+  si (igual(kb, "enlaces")) {
+    mientras (n < nenl) {
+      escribir_num(n + 1);
+      escribir("  ");
+      escribir(enl + n * 44);
+      escribir("\n");
+      n = n + 1;
+    }
+    si (nenl == 0) { escribir("navegador: esta pagina no tiene enlaces\n"); }
+    devolver;
+  }
+  mientras (byte(kb, i) >= '0' && byte(kb, i) <= '9' && i < 4) { n = n * 10 + byte(kb, i) - '0'; i = i + 1; }
+  si (i > 0 && byte(kb, i) == 0) {
+    si (n < 1 || n > nenl) { escribir("navegador: no hay un enlace con ese numero\n"); devolver; }
+    si (entender(enl + (n - 1) * 44)) { ir(1); }
+    devolver;
+  }
+  si (entender(kb)) { ir(1); }
+}
+
+func principal(args) {
+  var yo = red_abrir(0);
+  var c;
+  var i;
+  si (yo < 0) { escribir("navegador: esta maquina no esta en ninguna red\n"); devolver; }
+  maq = yo / 256;
+  si (byte(args, 0) != 0) {
+    si (entender(args)) { ir(0); }
+  } sino {
+    escribir("Navegador de PampaOS. Esta es la maquina ");
+    escribir_num(maq);
+    escribir(".\n");
+    escribir("Va: el numero de un enlace, una direccion (2/pagina.htm), atras, enlaces o salir.\n");
+  }
+  mientras (1) {
+    escribir("ir> ");
+    i = 0;
+    c = leer_tecla();
+    mientras (c != 10) {
+      si (c == 8 && i > 0) { i = i - 1; escribir_car(8); }
+      si (c > 32 && c < 127 && i < 60) { ponerbyte(kb, i, c); i = i + 1; escribir_car(c); }
+      c = leer_tecla();
+    }
+    escribir("\n");
+    ponerbyte(kb, i, 0);
+    si (igual(kb, "salir")) { romper; }
+    si (i == 0) {
+      escribir("Va: el numero de un enlace, una direccion (2/pagina.htm), atras, enlaces o salir.\n");
+    } sino {
+      orden();
+    }
+  }
+}

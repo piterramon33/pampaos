@@ -1,0 +1,141 @@
+// servidor: servidor web de PampaOS. Atiende el puerto 80 y entrega los
+// archivos del disco a quien los pida. Sin ruta entrega index.htm.
+//   bg servidor            anota cada pedido en la terminal
+//   bg servidor callado    no escribe nada mas que el arranque
+//
+// Protocolo (propio, sobre los paquetes del kernel). Cada paquete lleva
+// tipo, numero de pedido, numero de bloque y hasta 200 bytes:
+//   P  pedido: los datos son la ruta                  (navegador -> servidor)
+//   D  un bloque del archivo; F el ultimo; E un error (servidor -> navegador)
+//   A  acuse: "recibi ese bloque"                     (navegador -> servidor)
+// El servidor manda un bloque y espera su acuse; si no llega, lo repite.
+// Atiende un pedido por vez: los que llegan mientras tanto se pierden y el
+// navegador los vuelve a mandar.
+
+var pk[64];         // lo que llega
+var blk[64];        // el bloque que sale: 3 bytes de encabezado y los datos
+var ruta[6];
+var cli;            // a quien se le esta respondiendo
+var id;             // su numero de pedido
+var callado;
+
+func igual(a, b) {
+  var i = 0;
+  mientras (byte(a, i) == byte(b, i)) {
+    si (byte(a, i) == 0) { devolver 1; }
+    i = i + 1;
+  }
+  devolver 0;
+}
+
+// Manda el bloque que esta armado en blk y espera su acuse. Devuelve 1 si
+// llego. El ultimo bloque se intenta menos: si se perdio el acuse, el
+// navegador ya tiene todo y no va a contestar.
+func bloque(tipo, seq, n) {
+  var veces = 12;
+  var r;
+  var fin;
+  var resto;
+  si (tipo != 'D') { veces = 6; }
+  ponerbyte(blk, 0, tipo);
+  ponerbyte(blk, 1, id);
+  ponerbyte(blk, 2, seq);
+  mientras (veces > 0) {
+    red_enviar(cli, blk, n + 3);
+    // Cada intento espera 100 tics en total: lo que llegue de otros (un
+    // pedido nuevo, un acuse viejo) no le alarga el plazo.
+    fin = tics() + 100;
+    resto = 100;
+    mientras (resto > 0) {
+      r = red_recibir(pk, 240, resto);
+      si (r >= 3 && red_origen() == cli && byte(pk, 0) == 'A') {
+        si ((byte(pk, 1) & 255) == id && (byte(pk, 2) & 255) == seq) { devolver 1; }
+      }
+      resto = fin - tics();
+    }
+    veces = veces - 1;
+  }
+  devolver 0;
+}
+
+func error(texto) {
+  var i = 0;
+  mientras (byte(texto, i) != 0) { ponerbyte(blk, i + 3, byte(texto, i)); i = i + 1; }
+  bloque('E', 0, i);
+}
+
+func anotar(total, texto) {
+  si (callado) { devolver; }
+  escribir("servidor: ");
+  escribir_num(cli / 256);
+  escribir(" pidio ");
+  escribir(ruta);
+  escribir(": ");
+  si (total >= 0) { escribir_num(total); }
+  escribir(texto);
+}
+
+func atender(n) {
+  var i = 3;
+  var j = 0;
+  var fd;
+  var seq = 0;
+  var total = 0;
+  var tipo = 'D';
+  si (i < n && byte(pk, i) == '/') { i = i + 1; }
+  mientras (i < n && j < 19) {
+    ponerbyte(ruta, j, byte(pk, i));
+    i = i + 1;
+    j = j + 1;
+  }
+  ponerbyte(ruta, j, 0);
+  si (i < n) {
+    ponerbyte(ruta, 19, 0);
+    error("ese nombre es muy largo");
+    anotar(-1, "... nombre muy largo\n");
+    devolver;
+  }
+  si (j == 0) {
+    mientras (byte("index.htm", j) != 0) { ponerbyte(ruta, j, byte("index.htm", j)); j = j + 1; }
+    ponerbyte(ruta, j, 0);
+  }
+  fd = abrir(ruta, 0);
+  si (fd < 0) { error("no existe esa pagina"); anotar(-1, "no existe\n"); devolver; }
+  mientras (tipo == 'D') {
+    n = leer(fd, blk + 3, 200);
+    si (n < 0) { n = 0; }
+    si (n < 200) { tipo = 'F'; }
+    si (bloque(tipo, seq, n) == 0) {
+      cerrar(fd);
+      // Si fallo el ultimo, lo mas probable es que se haya perdido el acuse.
+      si (tipo == 'F') { anotar(total + n, " bytes (sin el acuse final)\n"); devolver; }
+      anotar(total, " bytes y se corto\n");
+      devolver;
+    }
+    total = total + n;
+    seq = (seq + 1) & 255;
+  }
+  cerrar(fd);
+  anotar(total, " bytes\n");
+}
+
+func principal(args) {
+  var yo = red_abrir(80);
+  var n;
+  callado = igual(args, "callado");
+  si (yo < 0) {
+    escribir("servidor: no pude abrir el puerto 80 (hay otro servidor, o no hay red)\n");
+    devolver;
+  }
+  escribir("servidor: atendiendo en p://");
+  escribir_num(yo / 256);
+  escribir("/\n");
+  mientras (1) {
+    n = red_recibir(pk, 240, 100000);
+    si (n >= 3 && byte(pk, 0) == 'P') {
+      cli = red_origen();
+      id = byte(pk, 1) & 255;
+      atender(n);
+    }
+  }
+}

@@ -210,6 +210,9 @@ s_help:
     .ascii "  vc                 versiones guardadas de un archivo\n"
     .ascii "  paq lista          paquetes: paq instalar NOMBRE, paq quitar NOMBRE\n"
     .ascii "  bd                 base de datos: tablas con filas (salir termina)\n"
+    .ascii "Red (la otra maquina es la 2):\n"
+    .ascii "  navegador 2/       navegador web; navegador solo dice como se usa\n"
+    .ascii "  bg servidor        servidor web: entrega los archivos del disco\n"
     .asciz "Ctrl+C corta el programa en primer plano.\n"
 
 linebuf: .space 64

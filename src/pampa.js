@@ -62,6 +62,10 @@ const SYSCALLS = {
   evento: [28, 3],
   teclas: [29, 2],
   renombrar: [30, 2],
+  red_abrir: [31, 1],
+  red_enviar: [32, 3],
+  red_recibir: [33, 3],
+  red_origen: [34, 0],
 };
 // Las que le pasan al sistema un puntero a la lista de sus datos, que se arma
 // en la pila: [número de llamada, cantidad de datos].

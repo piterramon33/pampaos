@@ -1,10 +1,11 @@
 // Emulador del procesador P32 (ver isa.js para el conjunto de instrucciones).
 
-import { CAUSE, CR, MMIO, SECTOR_SIZE, SP, STATUS, VIDEO } from './isa.js';
+import { CAUSE, CR, MMIO, NET, SECTOR_SIZE, SP, STATUS, VIDEO } from './isa.js';
 
 const FLAGS = STATUS.Z | STATUS.LT | STATUS.LTU;
 const PEND_TIMER = 1;
 const PEND_KBD = 2;
+const PEND_NET = 4;
 
 class Fault {
   set(cause, addr) {
@@ -29,6 +30,10 @@ export class CPU {
     this.mouseX = 0;             // el ratón es del anfitrión: no cambia con reset()
     this.mouseY = 0;
     this.mouseButtons = 0;
+    this.netAddr = 0;            // la red también es del anfitrión
+    this.netRx = [];             // tramas recibidas que el kernel todavía no leyó
+    this.netTxAddr = 0;
+    this.onNetSend = null;       // (trama) => la pone en el cable
     this._fault = new Fault();
     this.reset();
   }
@@ -36,6 +41,14 @@ export class CPU {
   // Conecta un disco. Sobrevive a reset(), como un disco real a un reinicio.
   attachDisk(bytes) {
     this.disk = bytes;
+  }
+
+  // Llega una trama por el cable. Devuelve false si la placa no tenía lugar.
+  netReceive(frame) {
+    if (this.netRx.length >= NET.QUEUE) return false;
+    this.netRx.push(frame.slice(0, NET.FRAME_MAX));
+    this.pending |= PEND_NET;
+    return true;
   }
 
   // El disco está en un estado coherente solo fuera del kernel: una tanda de
@@ -209,6 +222,8 @@ export class CPU {
       case MMIO.MOUSE_X: return this.mouseX;
       case MMIO.MOUSE_Y: return this.mouseY;
       case MMIO.MOUSE_BTN: return this.mouseButtons;
+      case MMIO.NET_ADDR: return this.netAddr;
+      case MMIO.NET_RX_LEN: return this.netRx.length ? this.netRx[0].length : 0;
       default: return 0;
     }
   }
@@ -227,6 +242,19 @@ export class CPU {
       case MMIO.DISK_CMD: this._diskCommand(value); break;
       case MMIO.VIDEO_MODE: this.videoMode = value === 1 ? 1 : 0; break;
       case MMIO.VIDEO_ADDR: this.videoAddr = value; break;
+      case MMIO.NET_TX_ADDR: this.netTxAddr = value >>> 0; break;
+      case MMIO.NET_TX_LEN: {
+        const len = value >>> 0;
+        if (len < 1 || len > NET.FRAME_MAX || this.netTxAddr + len > this.memSize) break;
+        if (this.onNetSend) this.onNetSend(this.m8.slice(this.netTxAddr, this.netTxAddr + len));
+        break;
+      }
+      case MMIO.NET_RX_ADDR: {
+        const frame = this.netRx.shift();
+        const addr = value >>> 0;
+        if (frame && addr + frame.length <= this.memSize) this.m8.set(frame, addr);
+        break;
+      }
     }
   }
 
@@ -256,9 +284,12 @@ export class CPU {
         if (this.pending & PEND_TIMER) {
           this.pending &= ~PEND_TIMER;
           this._trap(CAUSE.TIMER, this.pc);
-        } else {
+        } else if (this.pending & PEND_KBD) {
           this.pending &= ~PEND_KBD;
           this._trap(CAUSE.KEYBOARD, this.pc);
+        } else {
+          this.pending &= ~PEND_NET;
+          this._trap(CAUSE.NET, this.pc);
         }
       }
       if (this.waiting) {
