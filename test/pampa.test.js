@@ -175,12 +175,12 @@ test('la recursión sin fin se corta con un mensaje y el sistema sigue', async (
 });
 
 test('un arreglo local enorme también se corta a tiempo', async () => {
-  // Un arreglo de 1500 números entra dos veces en los 16 KB del proceso, pero no tres.
+  // Un arreglo de 1500 números de 2000 numeros entra tres veces en los 32 KB del proceso, pero no cuatro.
   const src = (veces) => `
-    func g(n) { var a[1500]; a[0] = n; si (n < ${veces}) { devolver g(n + 1); } devolver a[0]; }
+    func g(n) { var a[2000]; a[0] = n; si (n < ${veces}) { devolver g(n + 1); } devolver a[0]; }
     func principal() { escribir_num(g(1)); }`;
-  assert.equal(await run(src(2)), "2");
-  assert.match(await run(src(3)), /^pila agotada/);
+  assert.equal(await run(src(3)), "3");
+  assert.match(await run(src(4)), /^pila agotada/);
 });
 
 test('la división por cero la frena el kernel, no el compilador', async () => {
@@ -276,8 +276,8 @@ test('los errores dicen la línea y qué pasó', () => {
 });
 
 test('un programa demasiado grande se rechaza al compilar', async () => {
-  const src = `func principal() { ${'escribir("0123456789012345678901234567890123456789");\n'.repeat(260)} }`;
-  await assert.rejects(boot({ pampa: { grande: src } }), /grande: ocupa \d+ bytes en memoria y el máximo es 14336/);
+  const src = `func principal() { ${'escribir("0123456789012345678901234567890123456789");\n'.repeat(600)} }`;
+  await assert.rejects(boot({ pampa: { grande: src } }), /grande: ocupa \d+ bytes en memoria y el máximo es 30720/);
 });
 
 test('los arreglos globales vacíos no ocupan lugar en el archivo del programa', async () => {
@@ -287,7 +287,7 @@ test('los arreglos globales vacíos no ocupan lugar en el archivo del programa',
   assert.ok(m.system.programs.prog.length < 600, `ocupa ${m.system.programs.prog.length}`);
   assert.match(m.command('prog'), /\n7\n/);
   // Pero la memoria del proceso sigue teniendo un límite.
-  await assert.rejects(boot({ pampa: { prog: 'var a[2048]; var b[2048]; func principal() { }' } }), /en memoria y el máximo es 14336/);
+  await assert.rejects(boot({ pampa: { prog: 'var a[2048]; var b[2048]; var c[2048]; var d[2048]; func principal() { }' } }), /en memoria y el máximo es 30720/);
 });
 
 test('procesos, directorio y sistema desde Pampa', async () => {
@@ -330,7 +330,7 @@ test('la ayuda de la shell se muestra entera', async () => {
   const m = await boot();
   const out = m.command('ayuda');
   assert.match(out, /Comandos internos:/);
-  assert.match(out, /dibujo +pintar con el raton en la pantalla grafica\n(.*\n){3}  bg editor ARCHIVO .*\n(.*\n){2}  paq lista .*\nCtrl\+C corta el programa en primer plano\.\npampa> $/);
+  assert.match(out, /dibujo +pintar con el raton en la pantalla grafica\n(.*\n){3}  bg editor ARCHIVO .*\n(.*\n){2}  paq lista .*\n  bd  .*\nCtrl\+C corta el programa en primer plano\.\npampa> $/);
 });
 
 // --- Programas del sistema escritos en Pampa --------------------------------

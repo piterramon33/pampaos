@@ -4,7 +4,7 @@
 
     LI r1, msg
     CALL u_puts
-    LI r1, 0x100000           ; muy por encima de sus 16 KB
+    LI r1, 0x100000           ; muy por encima de sus 32 KB
     LI r2, 42
     SW r2, [r1]
     LI r1, bad

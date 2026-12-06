@@ -189,7 +189,7 @@ test('el ratón se lee desde un programa', async () => {
     var r[3];
     escribir_num(raton(r)); escribir(" ");
     escribir_num(r[0]); escribir(" "); escribir_num(r[1]); escribir(" "); escribir_num(r[2]); escribir(" ");
-    escribir_num(raton(0x7FFFFFF0)); escribir_num(raton(0x3FF8)); escribir_num(raton(0 - 4));
+    escribir_num(raton(0x7FFFFFF0)); escribir_num(raton(0x7FF8)); escribir_num(raton(0 - 4));
   }`;
   const m = await boot({ pampa: { prog: src } });
   m.cpu.setMouse(123, 45, 1);
@@ -230,7 +230,7 @@ fin:
     SYSCALL
     LI r0, SYS_EXIT
     SYSCALL
-casos: .word 0x3FF4, 0x4000, 0x7FFFFFF0, 0x80000000, -4, -20, 0xFFFF0040, 0x3F0000, 1
+casos: .word 0x7FF4, 0x8000, 0x7FFFFFF0, 0x80000000, -4, -20, 0xFFFF0040, 0x3F0000, 1
 s_mal: .asciz "MAL\\n"
 s_fin: .asciz "fin\\n"
 `;

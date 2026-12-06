@@ -346,7 +346,7 @@ const JUMP_IF = { '==': 'JEQ', '!=': 'JNE', '<': 'JLT', '<=': 'JLE', '>': 'JGT',
 const JUMP_UNLESS = { '==': 'JNE', '!=': 'JEQ', '<': 'JGE', '<=': 'JGT', '>': 'JLE', '>=': 'JLT' };
 const ARITH = { '+': 'ADD', '-': 'SUB', '*': 'MUL', '/': 'DIV', '%': 'MOD', '&': 'AND', '|': 'OR', '^': 'XOR', '<<': 'SHL', '>>': 'SAR' };
 
-const STACK_TOP = 0x4000 - 64; // donde el kernel deja la pila al arrancar
+const STACK_TOP = 0x8000 - 64; // donde el kernel deja la pila al arrancar
 const STACK_MARGIN = 256;      // lugar que se reserva para cuentas intermedias
 
 function generate({ globals, funcs }) {

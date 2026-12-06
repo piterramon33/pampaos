@@ -185,11 +185,11 @@ test('punteros y tamaños hostiles devuelven error sin dañar al kernel', async 
   // Cada caso debe devolver -1; si alguno no lo hace, se muestra su número.
   const cases = [
     ['SYS_OPEN', '0x7FFFFFF0', '0', '0'],           // nombre fuera de la memoria
-    ['SYS_OPEN', '0x3FFF', '1', '0'],               // nombre sin terminar al final de la memoria
+    ['SYS_OPEN', '0x7FFF', '1', '0'],               // nombre sin terminar al final de la memoria
     ['SYS_OPEN', 'vacio', '1', '0'],                // nombre vacío
     ['SYS_OPEN', 'largo', '1', '0'],                // nombre demasiado largo
     ['SYS_OPEN', 'name', '7', '0'],                 // modo inexistente
-    ['SYS_READ', 'r9', '0x3FF0', '0x100'],          // el final del búfer se sale
+    ['SYS_READ', 'r9', '0x7FF0', '0x100'],          // el final del búfer se sale
     ['SYS_READ', 'r9', '0x7FFFFFF0', '0x7FFFFFF0'], // la suma desborda
     ['SYS_READ', 'r9', '-4', '16'],                 // puntero negativo
     ['SYS_READ', 'r9', 'buf', '-1'],                // tamaño negativo
@@ -198,9 +198,9 @@ test('punteros y tamaños hostiles devuelven error sin dañar al kernel', async 
     ['SYS_WRITE', 'r9', 'buf', '4'],                // abierto solo para leer
     ['SYS_WRITE', '3', 'buf', '4'],                 // descriptor sin abrir
     ['SYS_CLOSE', '5', '0', '0'],
-    ['SYS_READDIR', '0', '0x3FF0', '0'],            // la entrada no entra
+    ['SYS_READDIR', '0', '0x7FF0', '0'],            // la entrada no entra
     ['SYS_READDIR', '0', '0x80000000', '0'],
-    ['SYS_UNLINK', '0x4000', '0', '0'],
+    ['SYS_UNLINK', '0x8000', '0', '0'],
     ['SYS_SPAWN', '0x7FFFFFFF', '0', '0'],
     ['SYS_SPAWN', 'name', '0x7FFFFFFF', '0'],       // argumentos fuera de la memoria
   ];
@@ -327,7 +327,7 @@ for (const [what, damage] of Object.entries(DAMAGE)) {
 
 test('ejecutar un archivo demasiado grande o vacío se rechaza', async () => {
   const m = await boot({
-    prepare: (d) => { pfs.write(d, 'grande', pattern(0x3800 + 1)); pfs.write(d, 'vacio', new Uint8Array(0)); },
+    prepare: (d) => { pfs.write(d, 'grande', pattern(0x7000 + 1)); pfs.write(d, 'vacio', new Uint8Array(0)); },
   });
   assert.match(m.command('grande'), /no existe ese comando o programa/);
   m.command('vacio', 20_000_000);

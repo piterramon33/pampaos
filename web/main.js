@@ -559,7 +559,7 @@ const ROADMAP = [
   ['partial', 'IDE (se edita adentro; el compilador corre en la página)'],
   ['partial', 'Control de versiones (por archivo, con copias enteras; sin ramas)'],
   ['partial', 'Gestor de paquetes (instala del disco, con dependencias; sin red)'],
-  ['pending', 'Base de datos'],
+  ['partial', 'Base de datos (tablas con filtros; sin índices, tipos ni uniones)'],
   ['pending', 'Protocolo de red'],
   ['pending', 'Servidor web'],
   ['pending', 'Navegador'],

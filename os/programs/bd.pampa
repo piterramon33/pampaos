@@ -1,0 +1,488 @@
+// bd: base de datos de tablas.
+//   bd crear TABLA COL1 COL2 ...
+//   bd agregar TABLA VALOR1 VALOR2 ...
+//   bd ver TABLA [donde COL OP VALOR]         OP es = != < > <= >=
+//   bd contar TABLA [donde COL OP VALOR]
+//   bd cambiar TABLA COL = VALOR [donde COL OP VALOR]
+//   bd borrar TABLA donde COL OP VALOR
+//   bd tirar TABLA                            borra la tabla entera
+//   bd tablas
+// Sin nada mas, "bd" queda esperando ordenes (sin el "bd" adelante) hasta
+// "salir". Un valor con espacios va entre comillas.
+//
+// Cada tabla es un archivo TABLA.bd: un renglon con los nombres de las
+// columnas y uno por fila, con los valores separados por tabulador. Todo
+// cambio se arma en bd.tmp y se le pone el nombre de la tabla al final: si
+// algo falla en el medio, la tabla queda como estaba.
+
+var kb[65];         // la orden escrita en el modo de espera
+var p;              // lo que falta leer de la orden
+var rb[128];        // lectura de a 512 bytes
+var rn;
+var ri;
+var rfd = -1;       // la tabla abierta
+var out;            // bd.tmp
+var hdr[65];        // el renglon de las columnas...
+var cn[8];          // ...y donde empieza cada nombre
+var ncol;
+var fila[65];       // la fila que se esta leyendo
+var cv[8];
+var nv[9];          // los valores de una fila nueva
+var an[8];          // ancho de cada columna al mostrar
+var nt[6];          // nombre del archivo de la tabla
+var mal;            // fallo una escritura
+var largo_mal;      // una fila quedaria demasiado larga
+var wc;             // condicion: columna (-1 si no hay), comparacion y valor
+var wop;
+var wv;
+var sc;             // cambio: columna y valor nuevo
+var sv;
+var esn;            // lo ultimo que miro "valor" era un numero
+var sin;            // la ultima "palabra" no encontro nada
+
+func igual(a, b) {
+  var i = 0;
+  mientras (byte(a, i) == byte(b, i)) {
+    si (byte(a, i) == 0) { devolver 1; }
+    i = i + 1;
+  }
+  devolver 0;
+}
+
+func largo(s) {
+  var i = 0;
+  mientras (byte(s, i) != 0) { i = i + 1; }
+  devolver i;
+}
+
+func decir(a, b, c) {
+  escribir(a);
+  escribir(b);
+  escribir(c);
+}
+
+// Quedan palabras en la orden?
+func hay() {
+  mientras (byte(p, 0) == ' ') { p = p + 1; }
+  devolver byte(p, 0) != 0;
+}
+
+// Revisa la orden antes de hacer nada: un tabulador pasa a ser un espacio
+// (en la tabla separa valores) y no puede quedar una comilla sin cerrar.
+func revisar(s) {
+  var i = 0;
+  var fin;
+  mientras (byte(s, i) != 0) {
+    si ((byte(s, i) & 255) < 32) { ponerbyte(s, i, ' '); }
+    i = i + 1;
+  }
+  i = 0;
+  mientras (byte(s, i) != 0) {
+    si (byte(s, i) == ' ') { i = i + 1; continuar; }
+    fin = ' ';
+    si (byte(s, i) == '"') { fin = '"'; i = i + 1; }
+    mientras (byte(s, i) != 0 && byte(s, i) != fin) { i = i + 1; }
+    si (byte(s, i) == 0) { devolver fin == ' '; }
+    i = i + 1;
+  }
+  devolver 1;
+}
+
+// Corta la proxima palabra, o lo que este entre comillas. Deja en "sin"
+// si no quedaba ninguna.
+func palabra() {
+  var s;
+  var fin = ' ';
+  sin = hay() == 0;
+  si (byte(p, 0) == '"') { fin = '"'; p = p + 1; }
+  s = p;
+  mientras (byte(p, 0) != 0 && byte(p, 0) != fin) { p = p + 1; }
+  si (byte(p, 0) != 0) { ponerbyte(p, 0, 0); p = p + 1; }
+  devolver s;
+}
+
+// El numero que dice un texto; deja en "esn" si de verdad era un numero.
+func valor(s) {
+  var n = 0;
+  var i = 0;
+  var signo = 1;
+  si (byte(s, 0) == '-') { signo = -1; i = 1; }
+  esn = byte(s, i) != 0;
+  mientras (byte(s, i) != 0) {
+    // Hasta 9 cifras: con mas, la cuenta no entra en 32 bits.
+    si (byte(s, i) < '0' || byte(s, i) > '9' || i > 8 + (signo < 0)) { esn = 0; devolver 0; }
+    n = n * 10 + byte(s, i) - '0';
+    i = i + 1;
+  }
+  devolver n * signo;
+}
+
+// Compara dos valores: como numeros si los dos lo son, si no como texto.
+// Devuelve un numero negativo, 0 o positivo.
+func cmp(a, b) {
+  var i = 0;
+  var x = valor(a);
+  var y;
+  si (esn) {
+    y = valor(b);
+    si (esn) {
+      si (x < y) { devolver -1; }
+      devolver x > y;
+    }
+  }
+  mientras (byte(a, i) == byte(b, i) && byte(a, i) != 0) { i = i + 1; }
+  devolver (byte(a, i) & 255) - (byte(b, i) & 255);
+}
+
+func car() {
+  si (ri >= rn) {
+    rn = leer(rfd, rb, 512);
+    ri = 0;
+    si (rn <= 0) { rn = 0; devolver -1; }
+  }
+  ri = ri + 1;
+  devolver byte(rb, ri - 1) & 255;
+}
+
+// Lee un renglon de la tabla en dst y anota en ptrs donde empieza cada
+// campo. Devuelve cuantos son, -1 si no hay mas, -2 si no es una fila.
+func campos(dst, ptrs) {
+  var i = 0;
+  var n = 1;
+  var c = car();
+  si (c < 0) { devolver -1; }
+  ptrs[0] = dst;
+  mientras (c != 10) {
+    si (c < 0 || i > 250) { devolver -2; }
+    si (c == 9) {
+      si (n > 7) { devolver -2; }
+      c = 0;
+      ptrs[n] = dst + i + 1;
+      n = n + 1;
+    }
+    ponerbyte(dst, i, c);
+    i = i + 1;
+    c = car();
+  }
+  ponerbyte(dst, i, 0);
+  devolver n;
+}
+
+func g(s, n) {
+  si (grabar(out, s, n) != n) { mal = 1; }
+}
+
+// Escribe una fila en bd.tmp. Si no entra en un renglon, lo anota y no.
+func gfila(ptrs, n) {
+  var i = 0;
+  var total = n;
+  mientras (i < n) { total = total + largo(ptrs[i]); i = i + 1; }
+  si (total > 250) { largo_mal = 1; devolver; }
+  i = 0;
+  mientras (i < n) {
+    g(ptrs[i], largo(ptrs[i]));
+    i = i + 1;
+    si (i < n) { g("\t", 1); }
+  }
+  g("\n", 1);
+}
+
+// Abre la tabla y lee sus columnas. Devuelve 1 si se pudo.
+func tabla(nombre) {
+  var i = largo(nombre);
+  si (i == 0 || i > 16) { escribir("bd: el nombre de una tabla lleva de 1 a 16 letras\n"); devolver 0; }
+  ponerbyte(nt, i, '.');
+  ponerbyte(nt, i + 1, 'b');
+  ponerbyte(nt, i + 2, 'd');
+  ponerbyte(nt, i + 3, 0);
+  mientras (i > 0) { i = i - 1; ponerbyte(nt, i, byte(nombre, i)); }
+  rfd = abrir(nt, 0);
+  rn = 0;
+  ri = 0;
+  si (rfd < 0) { devolver 0; }
+  ncol = campos(hdr, cn);
+  si (ncol < 1) { ncol = 0; }
+  devolver 1;
+}
+
+// Como "tabla", pero avisa si no existe.
+func usar(nombre) {
+  si (tabla(nombre) == 0) {
+    si (largo(nombre) > 0 && largo(nombre) < 17) { decir("bd: no existe la tabla ", nombre, "\n"); }
+    devolver 0;
+  }
+  devolver 1;
+}
+
+func columna(nombre) {
+  var i = 0;
+  mientras (i < ncol) {
+    si (igual(cn[i], nombre)) { devolver i; }
+    i = i + 1;
+  }
+  decir("bd: la tabla no tiene una columna ", nombre, "\n");
+  devolver -1;
+}
+
+// Lee de la orden un "donde COL OP VALOR", si esta. Devuelve 0 si esta mal.
+func donde() {
+  var w = palabra();
+  wc = -1;
+  si (byte(w, 0) == 0) { devolver 1; }
+  si (igual(w, "donde") == 0) { decir("bd: no entiendo \"", w, "\"; ahi puede ir: donde COL = VALOR\n"); devolver 0; }
+  wc = columna(palabra());
+  si (wc < 0) { devolver 0; }
+  w = palabra();
+  wop = 0;
+  si (igual(w, "=")) { wop = 1; }
+  si (igual(w, "!=")) { wop = 2; }
+  si (igual(w, "<")) { wop = 3; }
+  si (igual(w, ">")) { wop = 4; }
+  si (igual(w, "<=")) { wop = 5; }
+  si (igual(w, ">=")) { wop = 6; }
+  si (wop == 0) { escribir("bd: las comparaciones son = != < > <= >=\n"); devolver 0; }
+  wv = palabra();
+  si (sin) { escribir("bd: falta el valor de la condicion (uno vacio se escribe \"\")\n"); devolver 0; }
+  devolver 1;
+}
+
+func cumple() {
+  var c;
+  si (wc < 0) { devolver 1; }
+  c = cmp(cv[wc], wv);
+  si (wop == 1) { devolver c == 0; }
+  si (wop == 2) { devolver c != 0; }
+  si (wop == 3) { devolver c < 0; }
+  si (wop == 4) { devolver c > 0; }
+  si (wop == 5) { devolver c <= 0; }
+  devolver c >= 0;
+}
+
+func anchos(ptrs) {
+  var i = 0;
+  mientras (i < ncol) {
+    si (largo(ptrs[i]) > an[i]) { an[i] = largo(ptrs[i]); }
+    i = i + 1;
+  }
+}
+
+func mostrar(ptrs) {
+  var i = 0;
+  var k;
+  mientras (i < ncol) {
+    escribir(ptrs[i]);
+    i = i + 1;
+    si (i < ncol) {
+      k = largo(ptrs[i - 1]);
+      mientras (k < an[i - 1]) { escribir(" "); k = k + 1; }
+      escribir(" | ");
+    }
+  }
+  escribir("\n");
+}
+
+// Recorre las filas. Devuelve cuantas cumplen la condicion, o -1 si la
+// tabla esta danada. Segun el modo, con las que cumplen:
+//   0 nada   1 mide los anchos   2 las muestra
+//   3 las saltea y copia las demas   4 les cambia un valor y copia todas
+//   5 copia todas
+func recorrer(modo) {
+  var n = 0;
+  var m;
+  var k = campos(fila, cv);
+  si (ncol == 0) { devolver -1; }
+  mientras (k != -1) {
+    si (k != ncol) { devolver -1; }
+    m = cumple();
+    si (m) {
+      n = n + 1;
+      si (modo == 1) { anchos(cv); }
+      si (modo == 2) { mostrar(cv); }
+      si (modo == 4) { cv[sc] = sv; }
+    }
+    si (modo > 3 || (modo == 3 && m == 0)) { gfila(cv, ncol); }
+    k = campos(fila, cv);
+  }
+  devolver n;
+}
+
+// Empieza a armar la tabla nueva en bd.tmp, con sus columnas.
+func empezar(nombres, n) {
+  mal = 0;
+  largo_mal = 0;
+  out = abrir("bd.tmp", 1);
+  si (out < 0) { mal = 1; }
+  gfila(nombres, n);
+}
+
+// Cierra todo y, si salio bien, pone bd.tmp en lugar de la tabla.
+func terminar(n, texto) {
+  si (rfd >= 0) { cerrar(rfd); }
+  rfd = -1;
+  si (out >= 0) { cerrar(out); }
+  si (n >= 0 && mal == 0 && largo_mal == 0) {
+    si (renombrar("bd.tmp", nt) == 0) {
+      escribir(texto);
+      escribir_num(n);
+      escribir("\n");
+      devolver;
+    }
+    mal = 1;
+  }
+  borrar("bd.tmp");
+  si (n < 0) { escribir("bd: la tabla esta danada\n"); devolver; }
+  si (largo_mal) { escribir("bd: no entra: una fila ocupa hasta 250 letras. La tabla quedo como estaba.\n"); devolver; }
+  escribir("bd: no se pudo guardar (disco lleno?). La tabla quedo como estaba.\n");
+}
+
+func hacer(orden) {
+  var w;
+  var t;
+  var n;
+  var e[6];
+  si (revisar(orden) == 0) { escribir("bd: quedo una comilla sin cerrar\n"); devolver; }
+  p = orden;
+  w = palabra();
+  t = palabra();
+
+  si (igual(w, "tablas")) {
+    n = 0;
+    w = entrada_dir(0, e);
+    mientras (w >= 0) {
+      t = largo(e) - 3;
+      si (w == 1 && t > 0) {
+        si (igual(e + t, ".bd")) { ponerbyte(e, t, 0); decir(e, "\n", ""); }
+      }
+      n = n + 1;
+      w = entrada_dir(n, e);
+    }
+    devolver;
+  }
+
+  si (igual(w, "crear")) {
+    si (tabla(t)) { cerrar(rfd); rfd = -1; decir("bd: ya existe la tabla ", t, "\n"); devolver; }
+    si (largo(t) == 0 || largo(t) > 16) { devolver; }
+    n = 0;
+    mientras (hay() && n < 9) { nv[n] = palabra(); n = n + 1; }
+    si (n < 1 || n > 8) { escribir("bd: una tabla tiene de 1 a 8 columnas\n"); devolver; }
+    empezar(nv, n);
+    terminar(n, "tabla creada, columnas: ");
+    devolver;
+  }
+
+  si (byte(t, 0) == 0) {
+    escribir("ordenes: crear agregar ver contar cambiar borrar tirar tablas salir\n");
+    devolver;
+  }
+  si (usar(t) == 0) { devolver; }
+  // De aca en mas la tabla esta abierta: todos los caminos la cierran.
+
+  si (ncol == 0 && igual(w, "tirar") == 0) {
+    escribir("bd: la tabla esta danada\n");
+  } sino si (igual(w, "agregar")) {
+    n = 0;
+    mientras (hay() && n < 9) { nv[n] = palabra(); n = n + 1; }
+    si (n != ncol) {
+      escribir("bd: esa tabla lleva ");
+      escribir_num(ncol);
+      escribir(" valores por fila\n");
+    } sino {
+      wc = -1;
+      empezar(cn, ncol);
+      n = recorrer(5);
+      gfila(nv, ncol);
+      terminar(n + (n >= 0), "fila agregada; filas en la tabla: ");
+      devolver;
+    }
+  } sino si (igual(w, "tirar")) {
+    cerrar(rfd);
+    rfd = -1;
+    si (borrar(nt) < 0) { escribir("bd: no se pudo borrar la tabla\n"); devolver; }
+    decir("tabla ", t, " borrada\n");
+    devolver;
+  } sino si (igual(w, "cambiar")) {
+    sc = columna(palabra());
+    si (sc >= 0) {
+      si (igual(palabra(), "=") == 0) {
+        escribir("bd: se escribe: cambiar TABLA COL = VALOR donde ...\n");
+      } sino {
+        sv = palabra();
+        si (sin) {
+          escribir("bd: falta el valor nuevo (uno vacio se escribe \"\")\n");
+        } sino si (donde()) {
+          empezar(cn, ncol);
+          terminar(recorrer(4), "filas cambiadas: ");
+          devolver;
+        }
+      }
+    }
+  } sino si (igual(w, "borrar")) {
+    si (donde()) {
+      si (wc < 0) {
+        escribir("bd: falta decir cuales: borrar TABLA donde COL = VALOR (o: tirar TABLA)\n");
+      } sino {
+        empezar(cn, ncol);
+        terminar(recorrer(3), "filas borradas: ");
+        devolver;
+      }
+    }
+  } sino si (igual(w, "contar")) {
+    si (donde()) {
+      n = recorrer(0);
+      si (n < 0) { escribir("bd: la tabla esta danada\n"); } sino { escribir_num(n); escribir("\n"); }
+    }
+  } sino si (igual(w, "ver")) {
+    si (donde()) {
+      // Dos pasadas: una para medir las columnas y otra para mostrarlas.
+      n = 0;
+      mientras (n < 8) { an[n] = 0; n = n + 1; }
+      anchos(cn);
+      n = recorrer(1);
+      cerrar(rfd);
+      tabla(t);
+      si (n < 0) {
+        escribir("bd: la tabla esta danada\n");
+      } sino {
+        mostrar(cn);
+        recorrer(2);
+        escribir("filas: ");
+        escribir_num(n);
+        escribir("\n");
+      }
+    }
+  } sino {
+    decir("bd: no conozco la orden ", w, "\n");
+  }
+  si (rfd >= 0) { cerrar(rfd); }
+  rfd = -1;
+}
+
+func principal(args) {
+  var c;
+  var i;
+  // El shell corta el renglon en 62 letras sin avisar. Una orden que llega
+  // justo hasta ahi puede estar cortada: mejor no hacerla.
+  si (largo(args) >= 59) {
+    escribir("bd: esa orden es muy larga para el shell y puede haber llegado cortada.\n");
+    escribir("Entra con \"bd\" y escribila ahi.\n");
+    devolver;
+  }
+  si (byte(args, 0) != 0) { hacer(args); devolver; }
+  escribir("Base de datos de PampaOS. Ordenes: crear agregar ver contar cambiar borrar\n");
+  escribir("tirar tablas. Con salir se termina.\n");
+  mientras (1) {
+    escribir("bd> ");
+    i = 0;
+    c = leer_tecla();
+    mientras (c != 10) {
+      si (c == 8 && i > 0) { i = i - 1; escribir_car(8); }
+      si (c == 9) { c = ' '; }
+      si (c >= 32 && c < 127 && i < 250) { ponerbyte(kb, i, c); i = i + 1; escribir_car(c); }
+      c = leer_tecla();
+    }
+    escribir("\n");
+    ponerbyte(kb, i, 0);
+    si (igual(kb, "salir")) { romper; }
+    si (i > 0) { hacer(kb); }
+  }
+}

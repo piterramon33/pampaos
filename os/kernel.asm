@@ -86,8 +86,8 @@
 .equ RAM_TOP,   0x400000      ; 4 MB de memoria fisica
 .equ QUANTUM,   20000         ; ciclos de CPU por turno
 .equ NPROC,     8             ; maximo de procesos
-.equ PROC_MEM,  0x4000        ; memoria de cada proceso (16 KB)
-.equ PROG_MAX,  0x3800        ; tamano maximo de un programa (28 sectores)
+.equ PROC_MEM,  0x8000        ; memoria de cada proceso (32 KB)
+.equ PROG_MAX,  0x7000        ; tamano maximo de un programa (56 sectores)
 .equ ARG_MAX,   64            ; argumentos de un programa, con el 0 final
 
 ; Bloque de control de proceso (PCB)

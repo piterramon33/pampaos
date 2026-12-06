@@ -209,6 +209,7 @@ s_help:
     .ascii "Herramientas (solas, dicen como se usan):\n"
     .ascii "  vc                 versiones guardadas de un archivo\n"
     .ascii "  paq lista          paquetes: paq instalar NOMBRE, paq quitar NOMBRE\n"
+    .ascii "  bd                 base de datos: tablas con filas (salir termina)\n"
     .asciz "Ctrl+C corta el programa en primer plano.\n"
 
 linebuf: .space 64

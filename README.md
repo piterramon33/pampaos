@@ -19,6 +19,8 @@ Archivos: `ls`, `escribir nota hola mundo`, `cat nota`, `cp nota copia`, `rm not
 
 Programas escritos en Pampa, el lenguaje propio: `fib`, `wc nota`, `adivina`. Debajo de la terminal hay un cuadro para escribir un programa, compilarlo y ejecutarlo.
 
+Base de datos: `bd crear gente nombre edad`, `bd agregar gente Ana 31`, `bd ver gente donde edad > 30`. Con `bd` solo se entra a escribir órdenes hasta `salir`.
+
 Ventanas: `bg contador` y `bg reloj` abren cada uno una ventana; se arrastran por el título, un clic las trae al frente y la x las cierra.
 
 Pantalla gráfica: `dibujo` enciende la pantalla de 320 por 200 y deja pintar con el ratón (botón derecho para salir).
@@ -44,7 +46,7 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 | IDE | En parte | `web/main.js`, `os/programs/editor.pampa` | El fuente se edita adentro de PampaOS y la página lo abre del disco y lo compila. El compilador sigue corriendo afuera, compilar reinicia la máquina, y el editor solo abre fuentes con líneas de hasta 48 letras. Falta: compilar adentro, ver los errores en el editor, depurador |
 | Control de versiones | En parte | `os/programs/vc.pampa` | `vc`, escrito en Pampa: guarda versiones de un archivo con un mensaje, las lista, las muestra, compara y vuelve a una anterior. Falta: varios archivos en un mismo cambio, ramas, fusiones, guardar solo las diferencias, compartir entre máquinas |
 | Gestor de paquetes | En parte | `os/programs/paq.pampa`, `src/paq.js` | `paq`, escrito en Pampa: instala, actualiza y quita paquetes con dependencias, sin pisar archivos ajenos. Los paquetes vienen en el disco. Falta: traerlos de un repositorio (no hay red todavía), firmas, rangos de versiones, instalar solo las dependencias que falten |
-| Base de datos | Pendiente | | |
+| Base de datos | En parte | `os/programs/bd.pampa` | `bd`, escrito en Pampa: tablas con columnas, agregar, ver, contar, cambiar y borrar filas con una condición (`donde COL OP VALOR`), y cambios que no dejan la tabla a medias. Falta: índices, tipos de columna, varias condiciones, ordenar, unir tablas, transacciones, y que otros programas la usen sin pasar por `bd` |
 | Protocolo de red, servidor web y navegador | Pendiente | | Van a funcionar dentro de una red simulada entre máquinas P32; un sitio estático no puede abrir puertos reales |
 | Cifrado y blockchain | Pendiente | | Van a ser educativos: no sirven para proteger secretos ni dinero reales |
 | Motor de videojuegos | Pendiente | | |
@@ -81,7 +83,7 @@ test/            pruebas (node --test)
 
 ### El kernel
 
-- Cada proceso recibe 16 KB propios, pedidos al asignador del kernel y puestos en cero antes de usarse.
+- Cada proceso recibe 32 KB propios, pedidos al asignador del kernel y puestos en cero antes de usarse.
 - El temporizador interrumpe cada 20.000 ciclos y el planificador pasa al siguiente proceso listo.
 - Una llamada que no puede completarse (leer una tecla, esperar a otro proceso) bloquea al proceso y se repite cuando lo despiertan.
 - Si un proceso comete una falla, el kernel lo termina, avisa por consola y el resto sigue andando.
@@ -132,6 +134,25 @@ test/            pruebas (node --test)
 - `paq instalar` primero revisa todo sin escribir nada: que el archivo esté sano, que estén instalados los paquetes que necesita, que haya lugar en el disco y en el directorio, y que no vaya a pisar un archivo que no sea suyo. Después anota qué archivos trae (`NOMBRE.inst`) y recién ahí los escribe, así un corte en el medio se arregla con `paq quitar` o instalando de nuevo.
 - `paq quitar` se niega si otro paquete instalado lo necesita. Instalar un archivo con una versión más alta actualiza, y borra lo que la versión nueva ya no trae.
 
+### La base de datos
+
+```
+bd crear gente nombre edad ciudad
+bd agregar gente Ana 31 "Buenos Aires"
+bd ver gente donde edad > 30
+bd cambiar gente ciudad = Salta donde nombre = Ana
+bd borrar gente donde edad < 18
+bd contar gente
+bd tablas
+bd tirar gente
+```
+
+- `bd` solo queda esperando órdenes (las mismas, sin el `bd` adelante) hasta `salir`. Ahí una orden puede tener hasta 250 letras. El shell corta el renglón en 62 letras sin avisar, así que `bd` rechaza una orden que llegue justo a ese largo (61 es el máximo desde el shell): cortada, un `cambiar` podría perder su `donde`.
+- Cada tabla es un archivo de texto, `TABLA.bd`: un renglón con los nombres de las columnas y uno por fila, con los valores separados por tabulador. Se puede mirar con `cat`.
+- Las comparaciones son `=`, `!=`, `<`, `>`, `<=` y `>=`. Si los dos valores son números enteros se comparan como números (9 es menor que 31); si no, como texto, letra por letra.
+- Agregar, cambiar y borrar arman la tabla nueva en `bd.tmp` y al final la renombran. Si el disco se llena, una fila no entra o matan al programa, la tabla queda como estaba (está probado).
+- Una tabla con renglones que no coinciden con sus columnas se informa como dañada y no se toca.
+
 ### El lenguaje Pampa
 
 ```
@@ -159,22 +180,23 @@ func principal(args) {
 
 ## Límites conocidos
 
-- El compilador de Pampa no corre dentro de PampaOS: un proceso tiene 16 KB y no alcanza. El código que genera no está optimizado, y un programa compilado no puede pasar de 14 KB, contando sus variables (los arreglos globales sin valor inicial no ocupan lugar en el disco).
+- El compilador de Pampa no corre dentro de PampaOS: un proceso tiene 32 KB y no alcanza. El código que genera no está optimizado, y un programa compilado no puede pasar de 28 KB en el disco ni de 30 KB en memoria, contando sus variables (los arreglos globales sin valor inicial no ocupan lugar en el disco).
 - Pampa no revisa los índices de los arreglos ni los punteros: un error ahí lo frena la protección de memoria del kernel, o rompe los datos del propio programa.
 - Compilar un programa desde la página reinicia la máquina, porque el kernel tiene que volver a leer el disco. Si hay ventanas abiertas pide confirmar, porque lo que no se guardó se pierde.
 - El editor no tiene acentos ni eñes (la letra del sistema tampoco), no corre el texto de costado, y no copia, pega, busca ni deshace. El fuente de un programa se guarda en el disco solo si el nombre tiene hasta 13 caracteres y el texto no lleva acentos, y el editor lo abre solo si además ninguna línea pasa de 48 letras: un programa que se quiera editar adentro hay que escribirlo angosto. La página avisa cuando no se cumple.
 - La pantalla del editor se vuelve a dibujar entera con cada tanda de teclas: una tecla sola cuesta cerca de 1,4 millones de instrucciones (medido con un archivo de 3700 bytes), una décima de segundo. Diez teclas seguidas cuestan 2,2 millones, porque se dibuja una vez para todas.
 
 - El sistema de archivos es plano (sin carpetas), con hasta 64 archivos y 1 MB en total. Escribir un archivo lo reemplaza entero.
-- Hasta 8 archivos abiertos a la vez entre todos los procesos, y programas de hasta 14 KB.
+- Hasta 8 archivos abiertos a la vez entre todos los procesos, y programas de hasta 28 KB.
 - `vc` lleva el historial de un archivo por vez, con nombre de hasta 16 letras, y guarda cada versión entera: el historial ocupa la suma de todas. Agregar una versión copia el historial completo, así que tarda más cuanto más largo es.
 - `vc dif` compara renglón contra renglón en la misma posición. Un renglón agregado en el medio hace que todos los que siguen figuren como cambiados. Mira hasta 79 letras por renglón, y no distingue si al final falta el salto de línea: sirve para texto. `vc guardar`, en cambio, compara byte por byte.
 - `paq` solo instala paquetes que ya están en el disco: no hay red de donde bajarlos. No instala solo las dependencias (dice cuál falta), y las versiones son un número entero.
-- `vc` y `paq` ocupan 13 KB cada uno, de los 14 que puede ocupar un programa: queda poco lugar para agregarles funciones.
+- `bd` no tiene índices: cada consulta lee la tabla entera, y cada cambio la escribe entera de nuevo (agregar una fila a una tabla de 2000 también). Las tablas tienen de 1 a 8 columnas, nombre de hasta 16 letras y filas de hasta 250 letras; los valores no pueden llevar tabuladores ni saltos de línea, y un valor entre comillas no puede llevar comillas. No hay tipos: una columna puede mezclar números y textos, y un texto comparado con un número se compara como texto. Un número de más de 9 cifras también se compara como texto. `cambiar` sin `donde` cambia todas las filas, sin pedir confirmación. Una sola condición por orden, sin ordenar ni unir tablas.
+- Un solo `bd` puede estar guardando a la vez, porque todos usan `bd.tmp`: al segundo se le rechaza el cambio con el mensaje de "no se pudo guardar" y ninguna de las dos tablas se daña (está probado), pero hay que repetir la orden.
 - Si se cierra la página mientras un programa está escribiendo un archivo, ese archivo puede quedar incompleto.
 - Dos pestañas abiertas a la vez comparten el mismo disco guardado: queda lo de la última que guardó.
 - El emulador rinde entre 14 y 16 millones de instrucciones por segundo (medido en Node y en el navegador). Pintar la pantalla entera con un rectángulo lleva menos de medio millón de instrucciones.
-- Hasta 8 procesos a la vez, de 16 KB cada uno.
+- Hasta 8 procesos a la vez, de 32 KB cada uno.
 - Hasta 6 ventanas, de 24x8 a 300x170 puntos, con hasta 8 botones cada una. No cambian de tamaño. El teclado es de una sola ventana por vez, o de la terminal. Si llegan más de 8 clics sin que el programa los lea, los últimos se pierden.
 - Un programa con ventana ocupa la terminal salvo que se lo ejecute con `bg`.
 - Rearmar la pantalla entera con seis ventanas del tamaño máximo, como quedan al abrirse, cuesta unas 300 mil instrucciones (medido en las pruebas; con todas a la vista entera es más). Arrastrar una se ve a saltos de 8 tics.

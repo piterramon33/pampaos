@@ -17,7 +17,7 @@ export const PROGRAMS = [
 ];
 
 // Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
-export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq'];
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd'];
 
 // Paquetes que vienen en el disco sin instalar, como archivos NOMBRE.paq.
 // Sus fuentes están en os/paquetes/: los de "pampa" se compilan y los de
@@ -37,9 +37,9 @@ export const SOURCES = [
 ];
 
 // El kernel no carga programas más grandes que esto (PROG_MAX en kernel.asm).
-const MAX_PROGRAM_SIZE = 0x3800;
+const MAX_PROGRAM_SIZE = 0x7000;
 // Y en memoria, con sus variables, tiene que dejarle lugar a la pila.
-const MAX_PROGRAM_MEMORY = 0x3800;
+const MAX_PROGRAM_MEMORY = 0x7800;
 
 // Reemplaza cada `.include "ruta"` por el contenido del archivo.
 async function expand(path, read, stack = []) {

@@ -59,7 +59,7 @@ test('el asignador recupera toda la memoria cuando los procesos terminan', async
   m.command('bg bucle');
   m.command('bg bucle');
   m.command('bg bucle');
-  assert.equal(free(), before - 3 * (0x4000 + 8));
+  assert.equal(free(), before - 3 * (0x8000 + 8));
   m.command('matar 3'); // libera el del medio primero: deja un hueco
   m.command('matar 2');
   m.command('matar 4');
