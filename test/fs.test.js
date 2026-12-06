@@ -327,7 +327,7 @@ for (const [what, damage] of Object.entries(DAMAGE)) {
 
 test('ejecutar un archivo demasiado grande o vacío se rechaza', async () => {
   const m = await boot({
-    prepare: (d) => { pfs.write(d, 'grande', pattern(0x3000 + 1)); pfs.write(d, 'vacio', new Uint8Array(0)); },
+    prepare: (d) => { pfs.write(d, 'grande', pattern(0x3800 + 1)); pfs.write(d, 'vacio', new Uint8Array(0)); },
   });
   assert.match(m.command('grande'), /no existe ese comando o programa/);
   m.command('vacio', 20_000_000);

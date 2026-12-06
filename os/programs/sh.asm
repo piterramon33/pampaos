@@ -206,6 +206,9 @@ s_help:
     .ascii "  bg contador        botones que suman y restan\n"
     .ascii "  bg reloj           cuenta los tics\n"
     .ascii "  bg editor ARCHIVO  editor de texto (Esc devuelve el teclado)\n"
+    .ascii "Herramientas (solas, dicen como se usan):\n"
+    .ascii "  vc                 versiones guardadas de un archivo\n"
+    .ascii "  paq lista          paquetes: paq instalar NOMBRE, paq quitar NOMBRE\n"
     .asciz "Ctrl+C corta el programa en primer plano.\n"
 
 linebuf: .space 64

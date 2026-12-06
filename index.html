@@ -80,7 +80,7 @@
         <li>Límites de las ventanas: hasta 6 abiertas, de 24 a 300 de ancho y de 8 a 170 de alto, título de hasta 19 letras y 8 botones que entren enteros. Si algo no cumple, la función devuelve -1.</li>
         <li>Teclas que recibe una ventana: las letras con su código, 10 Enter, 8 borrar, 127 suprimir, 17 a 20 las flechas (izquierda, derecha, arriba, abajo). Esc no llega: le devuelve el teclado a la terminal.</li>
         <li>Editar adentro: al compilar, el fuente queda en el disco como <code>nombre.pampa</code>. Si ninguna línea pasa de 48 letras, se cambia con <code>bg editor nombre.pampa</code> y "Abrir del disco" lo trae de vuelta acá.</li>
-        <li>Archivos: <code>abrir(nombre, modo)</code> con modo 0 para leer y 1 para escribir, <code>leer(fd, bufer, n)</code>, <code>grabar(fd, bufer, n)</code>, <code>cerrar(fd)</code>, <code>borrar(nombre)</code>.</li>
+        <li>Archivos: <code>abrir(nombre, modo)</code> con modo 0 para leer y 1 para escribir, <code>leer(fd, bufer, n)</code>, <code>grabar(fd, bufer, n)</code>, <code>cerrar(fd)</code>, <code>borrar(nombre)</code>, <code>renombrar(viejo, nuevo)</code>.</li>
         <li>Sistema: <code>tics()</code>, <code>pid()</code>, <code>ejecutar(nombre, args)</code>, <code>esperar(pid)</code>, <code>salir()</code>.</li>
       </ul>
     </details>
@@ -96,7 +96,7 @@
     // Antes de arrancar, pregunta al servidor si cambió algún módulo. Así un
     // navegador que tenía guardada una versión vieja no mezcla piezas de dos
     // versiones distintas.
-    const modules = ['web/main.js', 'src/build.js', 'src/cpu.js', 'src/isa.js', 'src/asm.js', 'src/pfs.js', 'src/pampa.js', 'src/video.js'];
+    const modules = ['web/main.js', 'src/build.js', 'src/cpu.js', 'src/isa.js', 'src/asm.js', 'src/pfs.js', 'src/pampa.js', 'src/paq.js', 'src/video.js'];
     await Promise.allSettled(modules.map((url) => fetch(url, { cache: 'no-cache' })));
     await import('./web/main.js');
   </script>

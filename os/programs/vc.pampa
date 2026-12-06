@@ -1,0 +1,392 @@
+// vc: control de versiones de un archivo.
+//   vc guardar ARCHIVO mensaje   guarda una version nueva
+//   vc historia ARCHIVO          lista las versiones
+//   vc ver ARCHIVO [N]           muestra la version N (o la ultima)
+//   vc volver ARCHIVO [N]        deja el archivo como en la version N
+//   vc dif ARCHIVO [N]           compara el archivo con la version N
+//
+// El historial de ARCHIVO es otro archivo, ARCHIVO.vc, con un registro por
+// version: un renglon "v NUMERO BYTES mensaje" y despues esos bytes tal cual.
+// Para cambiarlo se arma entero en vc.tmp y se le pone el nombre con
+// renombrar: si algo falla en el medio, el historial anterior queda intacto.
+
+var p;              // lo que falta leer de los argumentos
+var h = -1;         // el historial, abierto para leer
+var vn;             // numero, bytes y mensaje del registro que se acaba de leer
+var vlen;
+var msg[16];
+var hist[6];        // nombre del historial
+var buf[65];
+var buf2[64];
+var mal = 0;        // fallo una escritura
+var quedan[2];      // bytes que le faltan a cada lado de una comparacion
+var la[21];
+var lb[21];
+
+func igual(a, b) {
+  var i = 0;
+  mientras (byte(a, i) == byte(b, i)) {
+    si (byte(a, i) == 0) { devolver 1; }
+    i = i + 1;
+  }
+  devolver 0;
+}
+
+func largo(s) {
+  var i = 0;
+  mientras (byte(s, i) != 0) { i = i + 1; }
+  devolver i;
+}
+
+// Corta la proxima palabra de los argumentos.
+func palabra() {
+  var s;
+  mientras (byte(p, 0) == ' ') { p = p + 1; }
+  s = p;
+  mientras (byte(p, 0) != 0 && byte(p, 0) != ' ') { p = p + 1; }
+  si (byte(p, 0) != 0) { ponerbyte(p, 0, 0); p = p + 1; }
+  devolver s;
+}
+
+// Un numero de version escrito: 0 si no pusieron nada, -1 si no es un numero.
+func anum(s) {
+  var n = 0;
+  var i = 0;
+  mientras (byte(s, i) != 0) {
+    si (byte(s, i) < '0' || byte(s, i) > '9' || i > 6) { devolver -1; }
+    n = n * 10 + byte(s, i) - '0';
+    i = i + 1;
+  }
+  devolver n;
+}
+
+func car(fd) {
+  var b[1];
+  si (leer(fd, b, 1) <= 0) { devolver -1; }
+  devolver byte(b, 0) & 255;
+}
+
+// Lee del historial un numero terminado en espacio. -1 si no lo es.
+func numero() {
+  var n = 0;
+  var d = 0;
+  var c = car(h);
+  mientras (c != ' ') {
+    si (c < '0' || c > '9' || d > 7) { devolver -1; }
+    n = n * 10 + c - '0';
+    d = d + 1;
+    c = car(h);
+  }
+  si (d == 0) { devolver -1; }
+  devolver n;
+}
+
+// Lee el renglon del proximo registro: 1 si habia, 0 si se termino el
+// historial, -1 si lo que hay no es un registro.
+func cabecera() {
+  var i = 0;
+  var c = car(h);
+  si (c < 0) { devolver 0; }
+  si (c != 'v' || car(h) != ' ') { devolver -1; }
+  vn = numero();
+  vlen = numero();
+  si (vn < 1 || vlen < 0) { devolver -1; }
+  c = car(h);
+  mientras (c != 10) {
+    si (c < 0) { devolver -1; }
+    si (i < 60) { ponerbyte(msg, i, c); i = i + 1; }
+    c = car(h);
+  }
+  ponerbyte(msg, i, 0);
+  devolver 1;
+}
+
+func g(fd, s, n) {
+  si (grabar(fd, s, n) != n) { mal = 1; }
+}
+
+func gnum(fd, n) {
+  var d[3];
+  var i = 11;
+  ponerbyte(d, 11, ' ');
+  mientras (i == 11 || n > 0) {
+    i = i - 1;
+    ponerbyte(d, i, '0' + n % 10);
+    n = n / 10;
+  }
+  g(fd, d + i, 12 - i);
+}
+
+// Pasa n bytes de un archivo a otro (-1 los descarta, -2 los muestra).
+func pasar(desde, hacia, n) {
+  var k;
+  mientras (n > 0) {
+    k = n;
+    si (k > 256) { k = 256; }
+    k = leer(desde, buf, k);
+    si (k <= 0) { devolver 0; }
+    si (hacia == -2) { ponerbyte(buf, k, 0); escribir(buf); }
+    si (hacia >= 0) { g(hacia, buf, k); }
+    n = n - k;
+  }
+  devolver 1;
+}
+
+// Saltea el contenido de un registro y lee el renglon del que sigue.
+func sigue() {
+  si (pasar(h, -1, vlen) == 0) { devolver -1; }
+  devolver cabecera();
+}
+
+// El renglon con que empieza un registro.
+func gcab(fd, n, bytes, s, k) {
+  g(fd, "v ", 2);
+  gnum(fd, n);
+  gnum(fd, bytes);
+  g(fd, s, k);
+  g(fd, "\n", 1);
+}
+
+func roto() {
+  escribir("vc: el historial esta danado\n");
+  devolver -1;
+}
+
+// Deja el historial abierto justo antes del contenido de la version n
+// (0 = la ultima). Devuelve su numero, 0 si no existe, -1 si esta danado.
+func buscar(n) {
+  var r;
+  var ultima = 0;
+  si (n == 0) {
+    h = abrir(hist, 0);
+    si (h < 0) { devolver 0; }
+    r = cabecera();
+    mientras (r == 1) {
+      ultima = vn;
+      r = sigue();
+    }
+    cerrar(h);
+    si (r < 0) { devolver roto(); }
+    si (ultima == 0) { devolver 0; }
+    n = ultima;
+  }
+  h = abrir(hist, 0);
+  si (h < 0) { devolver 0; }
+  r = cabecera();
+  mientras (r == 1 && vn != n) {
+    r = sigue();
+  }
+  si (r < 0) { cerrar(h); devolver roto(); }
+  si (r == 0) { cerrar(h); devolver 0; }
+  devolver n;
+}
+
+// Lee un renglon (o un tramo de 79 letras) del lado q. Devuelve su largo,
+// o -1 si ese lado se termino.
+func renglon(fd, dst, q) {
+  var i = 0;
+  var c;
+  mientras (i < 79 && quedan[q] > 0) {
+    c = car(fd);
+    si (c < 0) { quedan[q] = 0; romper; }
+    quedan[q] = quedan[q] - 1;
+    si (c == 10) { ponerbyte(dst, i, 0); devolver i; }
+    ponerbyte(dst, i, c);
+    i = i + 1;
+  }
+  ponerbyte(dst, i, 0);
+  si (i == 0) { devolver -1; }
+  devolver i;
+}
+
+// Compara la version que dejo lista "buscar" con el archivo, renglon por
+// renglon en la misma posicion. Devuelve cuantos renglones difieren.
+func comparar(nombre, mostrar) {
+  var f = abrir(nombre, 0);
+  var a;
+  var b;
+  var nl = 0;
+  var dif = 0;
+  quedan[0] = vlen;
+  quedan[1] = 1 << 30;
+  mientras (1) {
+    a = renglon(h, la, 0);
+    b = -1;
+    si (f >= 0) { b = renglon(f, lb, 1); }
+    si (a < 0 && b < 0) { romper; }
+    nl = nl + 1;
+    si (a != b || igual(la, lb) == 0) {
+      dif = dif + 1;
+      si (mostrar) {
+        escribir("renglon ");
+        escribir_num(nl);
+        escribir("\n");
+        si (a >= 0) { escribir("  - "); escribir(la); escribir("\n"); }
+        si (b >= 0) { escribir("  + "); escribir(lb); escribir("\n"); }
+      }
+    }
+  }
+  si (f >= 0) { cerrar(f); }
+  cerrar(h);
+  devolver dif;
+}
+
+// 1 si la version que dejo lista "buscar" es, byte por byte, el archivo
+// (que mide "total").
+func iguales(nombre, total) {
+  var f = abrir(nombre, 0);
+  var n = vlen;
+  var k;
+  var i;
+  var r = 1;
+  si (total != vlen) { r = 0; }
+  mientras (n > 0 && r) {
+    k = n;
+    si (k > 256) { k = 256; }
+    si (leer(h, buf, k) != k || leer(f, buf2, k) != k) { r = 0; }
+    i = 0;
+    mientras (i < k && r) {
+      si (byte(buf, i) != byte(buf2, i)) { r = 0; }
+      i = i + 1;
+    }
+    n = n - k;
+  }
+  cerrar(f);
+  cerrar(h);
+  devolver r;
+}
+
+func guardar(nombre) {
+  var f;
+  var out;
+  var r;
+  var n = 0;
+  var total = 0;
+  si (byte(p, 0) == 0) { escribir("vc: falta el mensaje\n"); devolver; }
+  // Cuanto mide el archivo.
+  f = abrir(nombre, 0);
+  si (f < 0) { escribir("vc: no existe ese archivo\n"); devolver; }
+  r = leer(f, buf, 256);
+  mientras (r > 0) { total = total + r; r = leer(f, buf, 256); }
+  cerrar(f);
+  r = buscar(0);
+  si (r < 0) { devolver; }
+  si (r > 0) {
+    si (iguales(nombre, total)) {
+      escribir("sin cambios desde la version ");
+      escribir_num(r);
+      escribir("\n");
+      devolver;
+    }
+  }
+
+  out = abrir("vc.tmp", 1);
+  si (out < 0) { escribir("vc: no se pudo crear vc.tmp\n"); devolver; }
+  // Copia las versiones anteriores y agrega la nueva al final.
+  h = abrir(hist, 0);
+  si (h >= 0) {
+    r = cabecera();
+    mientras (r == 1) {
+      n = vn;
+      gcab(out, vn, vlen, msg, largo(msg));
+      si (pasar(h, out, vlen) == 0) { mal = 1; }
+      r = cabecera();
+    }
+    cerrar(h);
+    si (r < 0) { mal = 1; }
+  }
+  n = n + 1;
+  r = largo(p);
+  si (r > 60) { r = 60; }
+  gcab(out, n, total, p, r);
+  f = abrir(nombre, 0);
+  si (f < 0 || pasar(f, out, total) == 0) { mal = 1; }
+  si (f >= 0) { cerrar(f); }
+  cerrar(out);
+  si (mal == 0) { si (renombrar("vc.tmp", hist) < 0) { mal = 1; } }
+  si (mal) {
+    borrar("vc.tmp");
+    escribir("vc: no se pudo guardar (disco lleno?). El historial quedo como estaba.\n");
+    devolver;
+  }
+  escribir("version ");
+  escribir_num(n);
+  escribir(" guardada\n");
+}
+
+func principal(args) {
+  var orden;
+  var nombre;
+  var n;
+  var r;
+  var out;
+  p = args;
+  orden = palabra();
+  nombre = palabra();
+  n = largo(nombre);
+  si (n == 0 || n > 16) {
+    escribir("uso: vc guardar ARCHIVO mensaje | vc historia ARCHIVO\n");
+    escribir("     vc ver|volver|dif ARCHIVO [N]   (nombre de hasta 16 letras)\n");
+    devolver;
+  }
+  r = 0;
+  mientras (r < n) { ponerbyte(hist, r, byte(nombre, r)); r = r + 1; }
+  ponerbyte(hist, n, '.');
+  ponerbyte(hist, n + 1, 'v');
+  ponerbyte(hist, n + 2, 'c');
+
+  si (igual(orden, "guardar")) { guardar(nombre); devolver; }
+
+  si (igual(orden, "historia")) {
+    h = abrir(hist, 0);
+    si (h < 0) { escribir("sin versiones guardadas\n"); devolver; }
+    r = cabecera();
+    mientras (r == 1) {
+      escribir_num(vn);
+      escribir("  ");
+      escribir_num(vlen);
+      escribir(" bytes  ");
+      escribir(msg);
+      escribir("\n");
+      r = sigue();
+    }
+    cerrar(h);
+    si (r < 0) { roto(); }
+    devolver;
+  }
+
+  n = anum(palabra());
+  si (n < 0) { escribir("vc: el numero de version no vale\n"); devolver; }
+  r = buscar(n);
+  si (r < 0) { devolver; }
+  si (r == 0) { escribir("vc: no hay esa version\n"); devolver; }
+
+  si (igual(orden, "ver")) {
+    si (pasar(h, -2, vlen) == 0) { roto(); }
+    cerrar(h);
+    devolver;
+  }
+  si (igual(orden, "dif")) {
+    si (comparar(nombre, 1) == 0) { escribir("sin cambios\n"); }
+    devolver;
+  }
+  si (igual(orden, "volver")) {
+    out = abrir("vc.tmp", 1);
+    si (out < 0 || pasar(h, out, vlen) == 0) { mal = 1; }
+    si (out >= 0) { cerrar(out); }
+    cerrar(h);
+    si (mal == 0) { si (renombrar("vc.tmp", nombre) < 0) { mal = 1; } }
+    si (mal) {
+      borrar("vc.tmp");
+      escribir("vc: no se pudo. El archivo quedo como estaba.\n");
+      devolver;
+    }
+    escribir(nombre);
+    escribir(" quedo como en la version ");
+    escribir_num(r);
+    escribir("\n");
+    devolver;
+  }
+  cerrar(h);
+  escribir("vc: no conozco esa orden\n");
+}

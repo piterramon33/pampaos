@@ -1,0 +1,28 @@
+// cabeza ARCHIVO [N]: muestra los primeros N renglones (10 si no se dice).
+
+func principal(args) {
+  var b[1];
+  var i = 0;
+  var n = 0;
+  var fd;
+  mientras (byte(args, i) != 0 && byte(args, i) != ' ') { i = i + 1; }
+  si (byte(args, i) == ' ') {
+    ponerbyte(args, i, 0);
+    i = i + 1;
+    mientras (byte(args, i) >= '0' && byte(args, i) <= '9' && n < 10000) {
+      n = n * 10 + byte(args, i) - '0';
+      i = i + 1;
+    }
+  }
+  si (n == 0) { n = 10; }
+  fd = abrir(args, 0);
+  si (fd < 0) {
+    escribir("uso: cabeza ARCHIVO [N]\n");
+    devolver;
+  }
+  mientras (n > 0 && leer(fd, b, 1) == 1) {
+    escribir_car(byte(b, 0));
+    si (byte(b, 0) == 10) { n = n - 1; }
+  }
+  cerrar(fd);
+}

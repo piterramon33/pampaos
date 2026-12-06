@@ -1,0 +1,345 @@
+// paq: gestor de paquetes.
+//   paq lista            paquetes que hay en el disco y cuales estan instalados
+//   paq info NOMBRE      que trae un paquete
+//   paq instalar NOMBRE  lo instala, o lo pasa a la version del archivo
+//   paq quitar NOMBRE    borra sus archivos
+//
+// Un paquete es un archivo NOMBRE.paq:
+//   paq NOMBRE VERSION
+//   necesita OTRO            (ninguno o varios)
+//   archivo NOMBRE BYTES     (y a continuacion esos bytes, tal cual)
+//   fin
+// Al instalarlo queda NOMBRE.inst, que son esos mismos renglones sin los
+// contenidos: asi se sabe que archivos son de cada paquete.
+
+var lin[20];        // el renglon que se esta leyendo
+var lin2[20];       // y el de una lectura que ocurre en medio de otra
+var cual;           // cual de los dos se usa
+var p;              // lo que falta leer del renglon
+var buf[65];
+var mal = 0;        // fallo una escritura
+var dicho = 0;      // ya se explico por que no se puede
+var copia = -1;     // si es un archivo, cada renglon leido se copia ahi
+var obj;            // el nombre que buscan las acciones 4 y 5
+var hallado;
+var espacio;        // sectores que hacen falta
+var nuevos;         // lugares del directorio que hacen falta
+var propio;         // el .inst de la version instalada, o 0
+var na[6];
+var nb[6];
+var e[6];
+
+func igual(a, b) {
+  var i = 0;
+  mientras (byte(a, i) == byte(b, i)) {
+    si (byte(a, i) == 0) { devolver 1; }
+    i = i + 1;
+  }
+  devolver 0;
+}
+
+func largo(s) {
+  var i = 0;
+  mientras (byte(s, i) != 0) { i = i + 1; }
+  devolver i;
+}
+
+func palabra() {
+  var s;
+  mientras (byte(p, 0) == ' ') { p = p + 1; }
+  s = p;
+  mientras (byte(p, 0) != 0 && byte(p, 0) != ' ') { p = p + 1; }
+  si (byte(p, 0) != 0) { ponerbyte(p, 0, 0); p = p + 1; }
+  devolver s;
+}
+
+func anum(s) {
+  var n = 0;
+  var i = 0;
+  mientras (byte(s, i) != 0) {
+    si (byte(s, i) < '0' || byte(s, i) > '9' || i > 6) { devolver -1; }
+    n = n * 10 + byte(s, i) - '0';
+    i = i + 1;
+  }
+  si (i == 0) { devolver -1; }
+  devolver n;
+}
+
+// Arma en dst el nombre base + ext. Devuelve dst.
+func nom(dst, base, ext) {
+  var i = 0;
+  var k = 0;
+  mientras (byte(base, i) != 0 && i < 15) { ponerbyte(dst, i, byte(base, i)); i = i + 1; }
+  mientras (byte(ext, k) != 0) { ponerbyte(dst, i + k, byte(ext, k)); k = k + 1; }
+  ponerbyte(dst, i + k, 0);
+  devolver dst;
+}
+
+func existe(nombre) {
+  var f = abrir(nombre, 0);
+  si (f < 0) { devolver 0; }
+  cerrar(f);
+  devolver 1;
+}
+
+func g(fd, s, n) {
+  si (grabar(fd, s, n) != n) { mal = 1; }
+}
+
+// Lee un renglon. Devuelve su largo, o -1 si no hay o no es de texto.
+func renglon(fd) {
+  var i = 0;
+  var b[1];
+  mientras (1) {
+    si (leer(fd, b, 1) <= 0) { devolver -1; }
+    si (byte(b, 0) == 10) { romper; }
+    si (byte(b, 0) < 32 || i > 70) { devolver -1; }
+    ponerbyte(cual, i, byte(b, 0));
+    i = i + 1;
+  }
+  ponerbyte(cual, i, 10);
+  si (copia >= 0) { g(copia, cual, i + 1); }
+  ponerbyte(cual, i, 0);
+  p = cual;
+  devolver i;
+}
+
+// Pasa n bytes de un archivo a otro (-1 los descarta).
+func pasar(desde, hacia, n) {
+  var k;
+  mientras (n > 0) {
+    k = n;
+    si (k > 256) { k = 256; }
+    k = leer(desde, buf, k);
+    si (k <= 0) { devolver 0; }
+    si (hacia >= 0) { g(hacia, buf, k); }
+    n = n - k;
+  }
+  devolver 1;
+}
+
+func decir(a, b, c) {
+  escribir(a);
+  escribir(b);
+  escribir(c);
+  dicho = 1;
+}
+
+// Recorre un paquete (cuerpos = 1) o un .inst (cuerpos = 0) y hace algo con
+// cada renglon, segun la accion:
+//   0 nada              1 revisa que se pueda instalar   2 escribe los archivos
+//   3 borra los archivos   4 busca si necesita a "obj"   5 busca el archivo "obj"
+//   7 muestra lo que trae
+// Devuelve la version, 0 si el archivo no existe, -1 si esta mal o no se puede.
+func recorrer(arch, base, accion, cuerpos) {
+  var fd = abrir(arch, 0);
+  var v;
+  var t;
+  var f;
+  var w;
+  var o;
+  var guarda;
+  var r = 0;
+  si (fd < 0) { devolver 0; }
+  si (renglon(fd) < 0) { r = -1; }
+  si (r == 0) { si (igual(palabra(), "paq") == 0 || igual(palabra(), base) == 0) { r = -1; } }
+  v = anum(palabra());
+  si (v < 1) { r = -1; }
+  mientras (r == 0) {
+    si (renglon(fd) < 0) { r = -1; romper; }
+    w = palabra();
+    si (igual(w, "fin")) { romper; }
+    o = palabra();
+    si (largo(o) == 0 || largo(o) > 19) { r = -1; romper; }
+    si (igual(w, "necesita")) {
+      si (accion == 1) {
+        si (existe(nom(e, o, ".inst")) == 0) { decir("paq: antes hay que instalar ", o, "\n"); r = -1; }
+      }
+      si (accion == 4 && igual(o, obj)) { hallado = 1; }
+      si (accion == 7) { decir("  necesita ", o, "\n"); }
+      continuar;
+    }
+    t = anum(palabra());
+    si (igual(w, "archivo") == 0 || t < 0) { r = -1; romper; }
+    si (accion == 1) {
+      espacio = espacio + (t + 511) / 512;
+      si (existe(o)) {
+        // Solo se pisa un archivo que ya era de este mismo paquete.
+        hallado = 0;
+        si (propio) {
+          obj = o;
+          guarda = p;
+          cual = lin2;
+          recorrer(propio, base, 5, 0);
+          cual = lin;
+          p = guarda;
+        }
+        si (hallado == 0) { decir("paq: ya hay un archivo ", o, " que no es de este paquete\n"); r = -1; }
+      } sino {
+        nuevos = nuevos + 1;
+      }
+    }
+    si (accion == 2) {
+      f = abrir(o, 1);
+      si (f < 0) { mal = 1; r = -1; romper; }
+      si (pasar(fd, f, t) == 0) { mal = 1; }
+      cerrar(f);
+    }
+    si (accion == 3) { borrar(o); }
+    si (accion == 5 && igual(o, obj)) { hallado = 1; }
+    si (accion == 7) { escribir("  "); escribir(o); escribir("  "); escribir_num(t); escribir(" bytes\n"); }
+    si (cuerpos && accion != 2) { si (pasar(fd, -1, t) == 0) { r = -1; } }
+  }
+  cerrar(fd);
+  si (r < 0) { devolver -1; }
+  devolver v;
+}
+
+func instalar(base) {
+  var v;
+  var ant;
+  var out;
+  var libres = 0;     // en realidad, entradas del directorio ya miradas
+  ant = recorrer(nb, base, 0, 0);
+  // Lugares del directorio que hacen falta: uno para la lista de archivos
+  // (primero paq.tmp, despues NOMBRE.inst) y uno por cada archivo nuevo.
+  nuevos = 1;
+  propio = 0;
+  si (ant > 0) { propio = nb; }
+  espacio = 2;
+  v = recorrer(na, base, 1, 1);
+  si (v == 0) { decir("paq: no hay un paquete ", base, "\n"); devolver; }
+  si (v < 0) {
+    si (dicho == 0) { escribir("paq: el archivo del paquete esta danado\n"); }
+    devolver;
+  }
+  si (ant > v) { escribir("paq: ya esta instalada una version mas nueva\n"); devolver; }
+  si (espacio > disco_libre()) { escribir("paq: no hay lugar en el disco\n"); devolver; }
+  // Tambien hacen falta lugares en el directorio: uno por archivo nuevo.
+  out = entrada_dir(0, e);
+  mientras (out >= 0) {
+    si (out == 0) { nuevos = nuevos - 1; }
+    libres = libres + 1;
+    out = entrada_dir(libres, e);
+  }
+  si (nuevos > 0) { escribir("paq: no hay lugar en el directorio (entran 64 archivos)\n"); devolver; }
+
+  // Desde aca se escribe. Primero la lista de archivos, despues los archivos:
+  // si algo se corta en el medio, "paq quitar" sabe que borrar.
+  si (ant != 0) { recorrer(nb, base, 3, 0); }
+  out = abrir("paq.tmp", 1);
+  si (out < 0) { mal = 1; }
+  copia = out;
+  recorrer(na, base, 0, 1);
+  copia = -1;
+  si (out >= 0) { cerrar(out); }
+  si (mal == 0) { si (renombrar("paq.tmp", nb) < 0) { mal = 1; } }
+  si (mal == 0) { recorrer(na, base, 2, 1); }
+  si (mal) {
+    recorrer(nb, base, 3, 0);
+    borrar(nb);
+    borrar("paq.tmp");
+    decir("paq: no se pudo instalar ", base, ". No quedo nada instalado de ese paquete.\n");
+    devolver;
+  }
+  escribir(base);
+  si (ant > 0 && ant < v) {
+    escribir(" actualizado de la version ");
+    escribir_num(ant);
+    escribir(" a la ");
+  } sino {
+    escribir(" instalado, version ");
+  }
+  escribir_num(v);
+  escribir("\n");
+}
+
+// Si el nombre termina en ext, se la corta y devuelve 1.
+func termina(s, ext) {
+  var k = largo(s) - largo(ext);
+  si (k < 1 || igual(s + k, ext) == 0) { devolver 0; }
+  ponerbyte(s, k, 0);
+  devolver 1;
+}
+
+func quitar(base) {
+  var i = 0;
+  var r;
+  si (existe(nb) == 0) { decir("paq: ", base, " no esta instalado\n"); devolver; }
+  obj = base;
+  r = entrada_dir(0, e);
+  mientras (r >= 0) {
+    si (r == 1) {
+      si (termina(e, ".inst")) {
+        hallado = 0;
+        recorrer(nom(na, e, ".inst"), e, 4, 0);
+        si (hallado) { decir("paq: no se puede, lo necesita ", e, "\n"); devolver; }
+      }
+    }
+    i = i + 1;
+    r = entrada_dir(i, e);
+  }
+  recorrer(nb, base, 3, 0);
+  borrar(nb);
+  decir(base, " quitado", "\n");
+}
+
+func lista() {
+  var i = 0;
+  var r;
+  var v;
+  var inst;
+  var hay = 0;
+  r = entrada_dir(0, e);
+  mientras (r >= 0) {
+    si (r == 1) {
+      inst = 0;
+      si (termina(e, ".inst")) {
+        si (existe(nom(na, e, ".paq"))) { inst = -1; } sino { inst = 1; nom(na, e, ".inst"); }
+      } sino si (termina(e, ".paq")) {
+        nom(na, e, ".paq");
+      } sino {
+        inst = -1;
+      }
+      si (inst >= 0) {
+        hay = 1;
+        v = recorrer(na, e, 0, 1 - inst);
+        escribir(e);
+        si (v < 1) { escribir("  (danado)"); } sino { escribir("  version "); escribir_num(v); }
+        si (inst) {
+          escribir("  instalado (ya no esta su archivo .paq)");
+        } sino {
+          v = recorrer(nom(nb, e, ".inst"), e, 0, 0);
+          si (v > 0) { escribir("  instalada la "); escribir_num(v); }
+        }
+        escribir("\n");
+      }
+    }
+    i = i + 1;
+    r = entrada_dir(i, e);
+  }
+  si (hay == 0) { escribir("no hay paquetes en el disco\n"); }
+}
+
+func principal(args) {
+  var orden;
+  var base;
+  cual = lin;
+  p = args;
+  orden = palabra();
+  base = palabra();
+  si (igual(orden, "lista")) { lista(); devolver; }
+  si (largo(base) == 0 || largo(base) > 14) {
+    escribir("uso: paq lista | paq info NOMBRE | paq instalar NOMBRE | paq quitar NOMBRE\n");
+    devolver;
+  }
+  nom(na, base, ".paq");
+  nom(nb, base, ".inst");
+  si (igual(orden, "instalar")) { instalar(base); devolver; }
+  si (igual(orden, "quitar")) { quitar(base); devolver; }
+  si (igual(orden, "info")) {
+    si (recorrer(na, base, 7, 1) < 1) { decir("paq: no hay un paquete ", base, " que se pueda leer\n"); }
+    devolver;
+  }
+  escribir("paq: no conozco esa orden\n");
+}

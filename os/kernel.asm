@@ -87,7 +87,7 @@
 .equ QUANTUM,   20000         ; ciclos de CPU por turno
 .equ NPROC,     8             ; maximo de procesos
 .equ PROC_MEM,  0x4000        ; memoria de cada proceso (16 KB)
-.equ PROG_MAX,  0x3000        ; tamano maximo de un programa (24 sectores)
+.equ PROG_MAX,  0x3800        ; tamano maximo de un programa (28 sectores)
 .equ ARG_MAX,   64            ; argumentos de un programa, con el 0 final
 
 ; Bloque de control de proceso (PCB)
@@ -433,6 +433,8 @@ sys_entry:
     JEQ sys_wevent
     CMPI r0, SYS_WKEYS
     JEQ sys_wkeys
+    CMPI r0, SYS_RENAME
+    JEQ sys_rename
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -870,6 +872,56 @@ sys_unlink:
     MOV r1, r10
     LI r2, D_ENTRY
     CALL memzero
+    CALL fs_flush
+    JMP sys_ok
+
+; rename: r1 = nombre actual, r2 = nombre nuevo. Si ya existe un archivo con
+; el nombre nuevo, lo reemplaza. El cambio entero va al disco en una sola
+; escritura de la tabla y el directorio: asi un programa puede armar un
+; archivo aparte y ponerlo en lugar del anterior sin un momento intermedio.
+; Ninguno de los dos puede estar abierto.
+sys_rename:
+    MOV r9, r2
+    CALL get_name
+    CMPI r0, 0
+    JNE sys_err
+    LI r1, namebuf
+    CALL fs_lookup
+    MOV r10, r0               ; r10 = el archivo que cambia de nombre
+    CMPI r10, 0
+    JEQ sys_err
+    MOV r1, r10
+    CALL entry_open
+    CMPI r0, 0
+    JNE sys_err
+    MOV r1, r9
+    CALL get_name             ; namebuf = nombre nuevo
+    CMPI r0, 0
+    JNE sys_err
+    LI r1, namebuf
+    CALL fs_lookup
+    MOV r11, r0               ; r11 = el que ya tiene ese nombre, o 0
+    CMP r11, r10
+    JEQ sys_ok
+    CMPI r11, 0
+    JEQ rename_set
+    MOV r1, r11
+    CALL entry_open
+    CMPI r0, 0
+    JNE sys_err
+    LW r1, [r11+D_FIRST]
+    CALL fs_free_chain
+    MOV r1, r11
+    LI r2, D_ENTRY
+    CALL memzero
+rename_set:
+    MOV r1, r10
+    LI r2, NAME_MAX
+    CALL memzero
+    LI r1, namebuf
+    MOV r2, r10
+    LI r3, NAME_MAX-1
+    CALL strncpy
     CALL fs_flush
     JMP sys_ok
 
@@ -2873,7 +2925,7 @@ name_idle:  .asciz "idle"
 name_sh:    .asciz "sh"
 str_empty:  .byte 0
 
-str_banner:     .asciz "PampaOS 0.5 - kernel P32\n"
+str_banner:     .asciz "PampaOS 0.6 - kernel P32\n"
 str_nodisk:     .asciz "No hay un disco PFS valido. Sistema detenido.\n"
 str_noboot:     .asciz "No se pudo cargar idle o sh desde el disco. Sistema detenido.\n"
 str_nl:         .asciz "\n"

@@ -1,0 +1,45 @@
+// piedra: piedra, papel o tijera contra la maquina.
+// Se juega con las teclas p (piedra), a (papel) y t (tijera); q termina.
+
+func nombre(n) {
+  si (n == 0) { devolver "piedra"; }
+  si (n == 1) { devolver "papel"; }
+  devolver "tijera";
+}
+
+func principal() {
+  var c;
+  var yo;
+  var ella;
+  var gane = 0;
+  var perdi = 0;
+  escribir("Piedra (p), papel (a) o tijera (t). Con q se termina.\n");
+  mientras (1) {
+    c = leer_tecla();
+    si (c == 'q') { romper; }
+    yo = -1;
+    si (c == 'p') { yo = 0; }
+    si (c == 'a') { yo = 1; }
+    si (c == 't') { yo = 2; }
+    si (yo < 0) { continuar; }
+    // La maquina elige segun el momento en que se aprieta la tecla.
+    ella = (tics() / 3 + gane * 7 + perdi * 5) % 3;
+    escribir(nombre(yo));
+    escribir(" contra ");
+    escribir(nombre(ella));
+    si (yo == ella) {
+      escribir(": empate\n");
+    } sino si ((yo + 2) % 3 == ella) {
+      gane = gane + 1;
+      escribir(": ganaste\n");
+    } sino {
+      perdi = perdi + 1;
+      escribir(": gano la maquina\n");
+    }
+  }
+  escribir("Ganaste ");
+  escribir_num(gane);
+  escribir(" y perdiste ");
+  escribir_num(perdi);
+  escribir(".\n");
+}

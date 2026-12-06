@@ -31,7 +31,7 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 |---|---|---|---|
 | Emulador de CPU | Hecho | `src/cpu.js`, `src/isa.js` | 32 bits, 16 registros, 42 instrucciones, modo kernel y usuario, interrupciones, protección de memoria por base y límite |
 | Ensamblador | Hecho | `src/asm.js` | Dos pasadas, etiquetas, expresiones, directivas de datos, errores con número de línea |
-| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 30 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
+| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 31 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
 | Planificador de procesos | Hecho | `os/kernel.asm` (`schedule`) | Round-robin con desalojo por temporizador, proceso idle, bloqueo por teclado y por espera |
 | Asignador de memoria | Hecho | `os/kernel.asm` (`kmalloc`, `kfree`) | First-fit con lista de libres ordenada y fusión de bloques contiguos |
 | Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas con argumentos en primer y segundo plano. Falta: tuberías, redirección, variables, guiones |
@@ -42,8 +42,8 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 | Kit de interfaz | En parte | `os/kernel.asm` (`sys_wbutton`, `sys_wevent`) | Botones, texto y eventos de clic y de teclado, usables desde Pampa. Falta: cuadros de texto, listas, menús, que el botón se vea apretado |
 | Editor de texto | En parte | `os/programs/editor.pampa` | Con ventana, escrito en Pampa: abre, edita con cursor y flechas, guarda. Falta: archivos de más de 4000 bytes, líneas de más de 48 letras, acentos, copiar y pegar, buscar, deshacer |
 | IDE | En parte | `web/main.js`, `os/programs/editor.pampa` | El fuente se edita adentro de PampaOS y la página lo abre del disco y lo compila. El compilador sigue corriendo afuera, compilar reinicia la máquina, y el editor solo abre fuentes con líneas de hasta 48 letras. Falta: compilar adentro, ver los errores en el editor, depurador |
-| Control de versiones | Pendiente | | |
-| Gestor de paquetes | Pendiente | | |
+| Control de versiones | En parte | `os/programs/vc.pampa` | `vc`, escrito en Pampa: guarda versiones de un archivo con un mensaje, las lista, las muestra, compara y vuelve a una anterior. Falta: varios archivos en un mismo cambio, ramas, fusiones, guardar solo las diferencias, compartir entre máquinas |
+| Gestor de paquetes | En parte | `os/programs/paq.pampa`, `src/paq.js` | `paq`, escrito en Pampa: instala, actualiza y quita paquetes con dependencias, sin pisar archivos ajenos. Los paquetes vienen en el disco. Falta: traerlos de un repositorio (no hay red todavía), firmas, rangos de versiones, instalar solo las dependencias que falten |
 | Base de datos | Pendiente | | |
 | Protocolo de red, servidor web y navegador | Pendiente | | Van a funcionar dentro de una red simulada entre máquinas P32; un sitio estático no puede abrir puertos reales |
 | Cifrado y blockchain | Pendiente | | Van a ser educativos: no sirven para proteger secretos ni dinero reales |
@@ -60,11 +60,13 @@ src/cpu.js       emulador
 src/asm.js       ensamblador
 src/pfs.js       el sistema de archivos visto desde afuera: crea el disco e instala los programas
 src/pampa.js     compilador del lenguaje Pampa a ensamblador de P32
+src/paq.js       arma los archivos de paquete (.paq)
 src/video.js     paleta de colores y paso de la pantalla de la máquina a la página
 src/build.js     ensambla el kernel, compila y ensambla los programas, y arma el disco
 os/kernel.asm    kernel
 os/lib/          números de llamadas al sistema, rutinas comunes de los programas y dibujos de las letras (font.txt)
 os/programs/     shell, utilidades y ejemplos, en ensamblador (.asm) y en Pampa (.pampa)
+os/paquetes/     lo que traen los paquetes que vienen en el disco
 web/, index.html página con la terminal y el panel de la máquina
 test/            pruebas (node --test)
 ```
@@ -121,6 +123,15 @@ test/            pruebas (node --test)
 - El texto entero vive en la memoria del programa. Por eso el límite: 4000 bytes, y líneas de hasta 48 letras, que es lo que entra a lo ancho. Un archivo que no cumple no se abre, para no guardarlo distinto de como estaba.
 - Para programar: "Compilar y guardar" en la página deja el programa en el disco y además su fuente como `NOMBRE.pampa`. Ese archivo se puede cambiar adentro con `bg editor NOMBRE.pampa`, y "Abrir del disco" lo trae de vuelta a la página para compilarlo.
 
+### Versiones y paquetes
+
+- `renombrar(viejo, nuevo)` es una llamada al sistema: cambia el nombre de un archivo y, si ya había uno con el nombre nuevo, lo reemplaza, todo en una sola escritura del directorio. Con eso un programa arma un archivo aparte y lo pone en lugar del anterior sin un momento en que no haya ninguno.
+- `vc guardar ARCHIVO mensaje` guarda una versión. El historial es otro archivo, `ARCHIVO.vc`: por cada versión un renglón `v NÚMERO BYTES mensaje` y a continuación esos bytes, tal cual. `vc historia`, `vc ver`, `vc dif` y `vc volver` lo leen.
+- Para agregar una versión, `vc` escribe el historial entero en `vc.tmp` y recién al final lo renombra. Si se llena el disco o matan al programa, el historial anterior queda intacto (está probado).
+- Un paquete es un archivo `NOMBRE.paq`: `paq NOMBRE VERSIÓN`, renglones `necesita OTRO`, y por cada archivo `archivo NOMBRE BYTES` seguido de su contenido. Al armar el sistema se generan tres (`texto`, `juegos`, `manual`) con lo que hay en `os/paquetes/`, y quedan en el disco sin instalar.
+- `paq instalar` primero revisa todo sin escribir nada: que el archivo esté sano, que estén instalados los paquetes que necesita, que haya lugar en el disco y en el directorio, y que no vaya a pisar un archivo que no sea suyo. Después anota qué archivos trae (`NOMBRE.inst`) y recién ahí los escribe, así un corte en el medio se arregla con `paq quitar` o instalando de nuevo.
+- `paq quitar` se niega si otro paquete instalado lo necesita. Instalar un archivo con una versión más alta actualiza, y borra lo que la versión nueva ya no trae.
+
 ### El lenguaje Pampa
 
 ```
@@ -142,20 +153,24 @@ func principal(args) {
 - Todos los valores son enteros de 32 bits con signo. Un texto entre comillas vale la dirección donde está guardado.
 - `var x = 1;` define una variable y `var t[10];` un arreglo de números (`t[i]`). Hay variables globales y locales.
 - Control: `si` / `sino`, `mientras`, `romper`, `continuar`, `devolver`. `&&` y `||` no evalúan el lado derecho si no hace falta.
-- Funciones que trae el lenguaje: `escribir`, `escribir_num`, `escribir_car`, `leer_tecla`, `byte`, `ponerbyte`, `abrir`, `leer`, `grabar`, `cerrar`, `borrar`, `entrada_dir`, `disco_libre`, `tics`, `pid`, `ejecutar`, `esperar`, `matar`, `ceder`, `memoria_libre`, `salir`, las de la pantalla: `pantalla`, `rect`, `punto`, `texto`, `raton`, y las de ventanas: `ventana`, `vrect`, `vtexto`, `boton`, `evento`, `teclas`, `cerrar_ventana`.
+- Funciones que trae el lenguaje: `escribir`, `escribir_num`, `escribir_car`, `leer_tecla`, `byte`, `ponerbyte`, `abrir`, `leer`, `grabar`, `cerrar`, `borrar`, `renombrar`, `entrada_dir`, `disco_libre`, `tics`, `pid`, `ejecutar`, `esperar`, `matar`, `ceder`, `memoria_libre`, `salir`, las de la pantalla: `pantalla`, `rect`, `punto`, `texto`, `raton`, y las de ventanas: `ventana`, `vrect`, `vtexto`, `boton`, `evento`, `teclas`, `cerrar_ventana`.
 - El compilador (`src/pampa.js`) tiene tres pasos: separa el texto en símbolos, arma el árbol del programa y genera ensamblador de P32, que pasa por el ensamblador de siempre. Los errores dicen la línea.
 - Cada función controla al entrar que quede pila: una recursión sin fin termina con un mensaje en lugar de pisar el programa.
 
 ## Límites conocidos
 
-- El compilador de Pampa no corre dentro de PampaOS: un proceso tiene 16 KB y no alcanza. El código que genera no está optimizado, y un programa compilado no puede pasar de 12 KB en el disco ni de 14 KB en memoria (los arreglos globales sin valor inicial no ocupan lugar en el disco).
+- El compilador de Pampa no corre dentro de PampaOS: un proceso tiene 16 KB y no alcanza. El código que genera no está optimizado, y un programa compilado no puede pasar de 14 KB, contando sus variables (los arreglos globales sin valor inicial no ocupan lugar en el disco).
 - Pampa no revisa los índices de los arreglos ni los punteros: un error ahí lo frena la protección de memoria del kernel, o rompe los datos del propio programa.
 - Compilar un programa desde la página reinicia la máquina, porque el kernel tiene que volver a leer el disco. Si hay ventanas abiertas pide confirmar, porque lo que no se guardó se pierde.
 - El editor no tiene acentos ni eñes (la letra del sistema tampoco), no corre el texto de costado, y no copia, pega, busca ni deshace. El fuente de un programa se guarda en el disco solo si el nombre tiene hasta 13 caracteres y el texto no lleva acentos, y el editor lo abre solo si además ninguna línea pasa de 48 letras: un programa que se quiera editar adentro hay que escribirlo angosto. La página avisa cuando no se cumple.
 - La pantalla del editor se vuelve a dibujar entera con cada tanda de teclas: una tecla sola cuesta cerca de 1,4 millones de instrucciones (medido con un archivo de 3700 bytes), una décima de segundo. Diez teclas seguidas cuestan 2,2 millones, porque se dibuja una vez para todas.
 
 - El sistema de archivos es plano (sin carpetas), con hasta 64 archivos y 1 MB en total. Escribir un archivo lo reemplaza entero.
-- Hasta 8 archivos abiertos a la vez entre todos los procesos, y programas de hasta 12 KB.
+- Hasta 8 archivos abiertos a la vez entre todos los procesos, y programas de hasta 14 KB.
+- `vc` lleva el historial de un archivo por vez, con nombre de hasta 16 letras, y guarda cada versión entera: el historial ocupa la suma de todas. Agregar una versión copia el historial completo, así que tarda más cuanto más largo es.
+- `vc dif` compara renglón contra renglón en la misma posición. Un renglón agregado en el medio hace que todos los que siguen figuren como cambiados. Mira hasta 79 letras por renglón, y no distingue si al final falta el salto de línea: sirve para texto. `vc guardar`, en cambio, compara byte por byte.
+- `paq` solo instala paquetes que ya están en el disco: no hay red de donde bajarlos. No instala solo las dependencias (dice cuál falta), y las versiones son un número entero.
+- `vc` y `paq` ocupan 13 KB cada uno, de los 14 que puede ocupar un programa: queda poco lugar para agregarles funciones.
 - Si se cierra la página mientras un programa está escribiendo un archivo, ese archivo puede quedar incompleto.
 - Dos pestañas abiertas a la vez comparten el mismo disco guardado: queda lo de la última que guardó.
 - El emulador rinde entre 14 y 16 millones de instrucciones por segundo (medido en Node y en el navegador). Pintar la pantalla entera con un rectángulo lleva menos de medio millón de instrucciones.

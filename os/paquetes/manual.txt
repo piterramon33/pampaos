@@ -1,0 +1,34 @@
+MANUAL DE PAMPAOS
+
+Para empezar
+  ayuda            lista de comandos
+  ls               archivos del disco
+  cat ARCHIVO      muestra un archivo
+
+Procesos
+  ps               procesos en ejecucion
+  bg NOMBRE        ejecuta en segundo plano
+  matar PID        termina un proceso
+  Ctrl+C           corta el programa actual
+
+Ventanas
+  bg contador      botones que suman y restan
+  bg reloj         cuenta los tics
+  bg editor NOTA   editor de texto
+  Esc devuelve el teclado a la terminal.
+
+Versiones de un archivo
+  vc guardar NOTA primer borrador
+  vc historia NOTA
+  vc dif NOTA      que cambio desde la ultima
+  vc volver NOTA 1
+
+Paquetes
+  paq lista
+  paq instalar juegos
+  paq quitar juegos
+
+Este manual vino en el paquete "manual".
+Con las herramientas del paquete "texto":
+  cabeza manual.txt 5
+  buscar paq manual.txt

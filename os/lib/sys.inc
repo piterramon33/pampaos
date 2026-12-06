@@ -21,6 +21,7 @@
 .equ SYS_UNLINK, 16   ; r1 = nombre; devuelve 0 o -1
 .equ SYS_READDIR, 17  ; r1 = indice, r2 = bufer de 24 bytes (nombre[20], tamano); 1 en uso, 0 vacia, -1 no hay mas
 .equ SYS_DISKFREE, 18 ; devuelve los sectores libres (de 512 bytes)
+.equ SYS_RENAME, 30   ; r1 = nombre actual, r2 = nombre nuevo (si existe, lo reemplaza); devuelve 0 o -1
 
 ; Pantalla de 320x200 y raton. En estas llamadas r1 apunta a una lista de
 ; numeros de 32 bits en la memoria del programa.

@@ -1,0 +1,51 @@
+// buscar PALABRA ARCHIVO: muestra los renglones que tienen esa palabra,
+// con su numero. Mira hasta 119 letras de cada renglon.
+
+var lin[30];
+
+func contiene(texto, palabra) {
+  var i = 0;
+  var k;
+  mientras (byte(texto, i) != 0) {
+    k = 0;
+    mientras (byte(palabra, k) != 0 && byte(texto, i + k) == byte(palabra, k)) { k = k + 1; }
+    si (byte(palabra, k) == 0) { devolver 1; }
+    i = i + 1;
+  }
+  devolver 0;
+}
+
+func principal(args) {
+  var b[1];
+  var i = 0;
+  var n = 1;
+  var hay;
+  var fd = -1;
+  mientras (byte(args, i) != 0 && byte(args, i) != ' ') { i = i + 1; }
+  si (byte(args, i) == ' ' && i > 0) {
+    ponerbyte(args, i, 0);
+    fd = abrir(args + i + 1, 0);
+  }
+  si (fd < 0) {
+    escribir("uso: buscar PALABRA ARCHIVO\n");
+    devolver;
+  }
+  hay = 1;
+  mientras (hay) {
+    i = 0;
+    hay = leer(fd, b, 1);
+    mientras (hay == 1 && byte(b, 0) != 10) {
+      si (i < 119) { ponerbyte(lin, i, byte(b, 0)); i = i + 1; }
+      hay = leer(fd, b, 1);
+    }
+    ponerbyte(lin, i, 0);
+    si (contiene(lin, args)) {
+      escribir_num(n);
+      escribir(": ");
+      escribir(lin);
+      escribir("\n");
+    }
+    n = n + 1;
+  }
+  cerrar(fd);
+}

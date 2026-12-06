@@ -7,6 +7,7 @@
 
 import { assemble } from './asm.js';
 import { compile } from './pampa.js';
+import { pack } from './paq.js';
 import * as pfs from './pfs.js';
 
 export const PROGRAMS = [
@@ -16,17 +17,27 @@ export const PROGRAMS = [
 ];
 
 // Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
-export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor'];
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq'];
+
+// Paquetes que vienen en el disco sin instalar, como archivos NOMBRE.paq.
+// Sus fuentes están en os/paquetes/: los de "pampa" se compilan y los de
+// "text" se copian tal cual.
+export const PACKAGES = [
+  { name: 'texto', version: 1, needs: [], pampa: ['cabeza', 'buscar'], text: [] },
+  { name: 'juegos', version: 1, needs: [], pampa: ['piedra'], text: [] },
+  { name: 'manual', version: 1, needs: ['texto'], pampa: [], text: ['manual.txt'] },
+];
 
 // Archivos fuente que hacen falta para armar el sistema.
 export const SOURCES = [
   'os/kernel.asm', 'os/lib/sys.inc', 'os/lib/ulib.inc', 'os/lib/font.txt',
   ...PROGRAMS.map((name) => `os/programs/${name}.asm`),
   ...PAMPA_PROGRAMS.map((name) => `os/programs/${name}.pampa`),
+  ...PACKAGES.flatMap((p) => [...p.pampa.map((name) => `os/paquetes/${name}.pampa`), ...p.text.map((name) => `os/paquetes/${name}`)]),
 ];
 
 // El kernel no carga programas más grandes que esto (PROG_MAX en kernel.asm).
-const MAX_PROGRAM_SIZE = 0x3000;
+const MAX_PROGRAM_SIZE = 0x3800;
 // Y en memoria, con sus variables, tiene que dejarle lugar a la pila.
 const MAX_PROGRAM_MEMORY = 0x3800;
 
@@ -123,6 +134,14 @@ export async function buildSystem(read, { extra = {}, pampa = {} } = {}) {
   for (const [name, source] of Object.entries(sources)) programs[name] = assembleProgram(name, source);
   for (const name of PAMPA_PROGRAMS) programs[name] = compileProgram(name, await read(`os/programs/${name}.pampa`));
   for (const [name, source] of Object.entries(pampa)) programs[name] = compileProgram(name, source);
+
+  // Los paquetes van al disco como un archivo más cada uno.
+  for (const { name, version, needs, pampa: sources, text } of PACKAGES) {
+    const files = {};
+    for (const file of sources) files[file] = compileProgram(file, await read(`os/paquetes/${file}.pampa`));
+    for (const file of text) files[file] = (await read(`os/paquetes/${file}`)).replace(/\r\n/g, '\n');
+    programs[`${name}.paq`] = pack({ name, version, needs, files });
+  }
 
   // La tabla de letras del kernel se genera a partir de los dibujos.
   const readKernel = async (path) => (path === 'os/lib/font.inc' ? fontAsm(parseFont(await read('os/lib/font.txt'))) : read(path));
