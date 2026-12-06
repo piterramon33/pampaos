@@ -277,7 +277,17 @@ test('los errores dicen la línea y qué pasó', () => {
 
 test('un programa demasiado grande se rechaza al compilar', async () => {
   const src = `func principal() { ${'escribir("0123456789012345678901234567890123456789");\n'.repeat(260)} }`;
-  await assert.rejects(boot({ pampa: { grande: src } }), /grande: ocupa \d+ bytes y el máximo es 12288/);
+  await assert.rejects(boot({ pampa: { grande: src } }), /grande: ocupa \d+ bytes en memoria y el máximo es 14336/);
+});
+
+test('los arreglos globales vacíos no ocupan lugar en el archivo del programa', async () => {
+  const src = `var grande[2000];
+    func principal() { grande[1999] = 7; escribir_num(grande[0] + grande[1999]); escribir("\\n"); }`;
+  const m = await boot({ pampa: { prog: src } });
+  assert.ok(m.system.programs.prog.length < 600, `ocupa ${m.system.programs.prog.length}`);
+  assert.match(m.command('prog'), /\n7\n/);
+  // Pero la memoria del proceso sigue teniendo un límite.
+  await assert.rejects(boot({ pampa: { prog: 'var a[2048]; var b[2048]; func principal() { }' } }), /en memoria y el máximo es 14336/);
 });
 
 test('procesos, directorio y sistema desde Pampa', async () => {
@@ -320,7 +330,7 @@ test('la ayuda de la shell se muestra entera', async () => {
   const m = await boot();
   const out = m.command('ayuda');
   assert.match(out, /Comandos internos:/);
-  assert.match(out, /dibujo +pintar con el raton en la pantalla grafica\n(.*\n){2}  bg reloj +cuenta los tics\nCtrl\+C corta el programa en primer plano\.\npampa> $/);
+  assert.match(out, /dibujo +pintar con el raton en la pantalla grafica\n(.*\n){3}  bg editor ARCHIVO .*\nCtrl\+C corta el programa en primer plano\.\npampa> $/);
 });
 
 // --- Programas del sistema escritos en Pampa --------------------------------

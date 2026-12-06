@@ -60,6 +60,7 @@ const SYSCALLS = {
   raton: [22, 1],
   cerrar_ventana: [24, 1],
   evento: [28, 3],
+  teclas: [29, 2],
 };
 // Las que le pasan al sistema un puntero a la lista de sus datos, que se arma
 // en la pila: [número de llamada, cantidad de datos].

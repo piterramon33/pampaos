@@ -75,10 +75,13 @@
 .equ W_TITLE,   44            ; 20 bytes
 .equ W_EVQ,     64            ; NEVENT eventos de 3 numeros: tipo, a, b
 .equ W_BTNS,    160           ; NBTN botones de 5 numeros: x, y, ancho, alto, numero
-.equ W_SIZE,    320
+.equ W_KEYS,    320           ; 1 si el programa pidio el teclado
+.equ W_SIZE,    324
 
 .equ EV_CLICK,  1             ; a, b = posicion dentro de la ventana
 .equ EV_BUTTON, 2             ; a = numero del boton
+.equ EV_KEY,    3             ; a = tecla
+.equ KEY_ESC,   27            ; devuelve el teclado a la terminal
 
 .equ RAM_TOP,   0x400000      ; 4 MB de memoria fisica
 .equ QUANTUM,   20000         ; ciclos de CPU por turno
@@ -304,7 +307,10 @@ kbd_irq:
     LI r1, KBD_PEEK
     LW r2, [r1]
     CMPI r2, 3
-    JNE kbd_wake
+    JEQ kbd_ctrlc
+    CALL wm_keys              ; si una ventana tiene el teclado, son para ella
+    JMP kbd_wake
+kbd_ctrlc:
     LI r1, KBD_DATA
     LW r2, [r1]               ; consume el Ctrl+C
     LI r9, proc_table+P_SIZE  ; PCB de la shell (pid 1)
@@ -425,6 +431,8 @@ sys_entry:
     JEQ sys_wbutton
     CMPI r0, SYS_WEVENT
     JEQ sys_wevent
+    CMPI r0, SYS_WKEYS
+    JEQ sys_wkeys
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -456,6 +464,10 @@ sys_putc:
     JMP sys_ok
 
 sys_getc:
+    LI r3, wm_focus           ; mientras una ventana tiene el teclado,
+    LW r3, [r3]               ; la terminal espera
+    CMPI r3, 0
+    JNE block_retry
     LI r3, KBD_DATA
     LW r0, [r3]
     CMPI r0, -1
@@ -1334,6 +1346,7 @@ sys_wclose:
     CMPI r10, 0
     JEQ sys_err
     CALL wm_close
+    CALL wake_all             ; por si la terminal esperaba el teclado
     JMP sys_ok
 
 ; sys_wrect: r1 -> ventana, x, y, ancho, alto, color.
@@ -1538,6 +1551,80 @@ we_done:
     MOV r0, r5
     JMP sys_ret
 
+; sys_wkeys: r1 = ventana, r2 = 1 para pedir el teclado, 0 para dejarlo.
+; Con el teclado pedido, las teclas llegan como EV_KEY mientras la ventana
+; lo tenga: lo recibe al pedirlo y con cada clic en ella, y lo pierde con un
+; clic afuera o con Esc.
+sys_wkeys:
+    MOV r11, r2
+    CALL win_get
+    CMPI r10, 0
+    JEQ sys_err
+    CMPI r11, 0
+    JEQ sk_off
+    LI r0, 1
+    SW r0, [r10+W_KEYS]
+    LI r1, wm_focus
+    SW r10, [r1]
+    JMP sk_redraw
+sk_off:
+    LI r0, 0
+    SW r0, [r10+W_KEYS]
+    LI r1, wm_focus
+    LW r2, [r1]
+    CMP r2, r10
+    JNE sk_redraw
+    SW r0, [r1]
+    CALL wake_all
+sk_redraw:
+    LI r1, wm_full
+    LI r0, 1
+    SW r0, [r1]
+    JMP sys_ok
+
+; wm_keys: pasa las teclas pendientes a la ventana que tiene el teclado,
+; mientras le quede lugar para eventos; las demas esperan en el dispositivo.
+; Usa r0 a r6 y r10.
+wm_keys:
+    LI r1, wm_focus
+    LW r10, [r1]
+    CMPI r10, 0
+    JEQ wk_done
+    LW r0, [r10+W_NEV]
+    CMPI r0, NEVENT
+    JGE wk_done
+    LI r1, KBD_PEEK
+    LW r2, [r1]
+    CMPI r2, -1
+    JEQ wk_done
+    CMPI r2, 3
+    JEQ wk_done               ; Ctrl+C es de la shell
+    LI r1, KBD_DATA
+    LW r2, [r1]
+    CMPI r2, KEY_ESC
+    JEQ wm_unfocus
+    LI r1, EV_KEY
+    LI r3, 0
+    CALL wm_post
+    JMP wm_keys
+wk_done:
+    RET
+
+; wm_unfocus: el teclado vuelve a la terminal. Usa r1, r2 y r4 a r6.
+wm_unfocus:
+    LI r1, wm_focus
+    LW r2, [r1]
+    CMPI r2, 0
+    JEQ uf_done
+    LI r2, 0
+    SW r2, [r1]
+    LI r1, wm_full
+    LI r2, 1
+    SW r2, [r1]
+    CALL wake_all
+uf_done:
+    RET
+
 ; wm_post: agrega un evento a la ventana r10 (r1 = tipo, r2 = a, r3 = b) y
 ; despierta a quien lo este esperando. Si la cola esta llena, se pierde.
 ; Usa r0 y r4 a r6.
@@ -1590,6 +1677,12 @@ wc_end:
     JNE wc_nodrag
     SW r0, [r1]
 wc_nodrag:
+    LI r1, wm_focus           ; y si tenia el teclado, vuelve a la terminal
+    LW r4, [r1]
+    CMP r4, r10
+    JNE wc_nofocus
+    SW r0, [r1]
+wc_nofocus:
     LI r1, wm_full
     LI r4, 1
     SW r4, [r1]
@@ -1742,8 +1835,14 @@ cp_loop:
     ADDI r1, r13, 1           ; marco: azul la de arriba, gris las demas
     LI r5, 8
     CMP r1, r0
-    JNE cp_frame
+    JNE cp_color
     LI r5, 1
+cp_color:
+    LI r1, wm_focus           ; verde la que tiene el teclado
+    LW r1, [r1]
+    CMP r1, r10
+    JNE cp_frame
+    LI r5, 2
 cp_frame:
     ; Solo se pinta lo que se ve del marco: la barra del titulo y los tres
     ; bordes. El medio lo va a cubrir el contenido. draw_rect deja en r5
@@ -1841,6 +1940,9 @@ wm_tick:
     LW r0, [r0]
     CMPI r0, 0
     JEQ wt_ret
+    CALL wm_keys
+    LI r0, zcount
+    LW r0, [r0]
     LI r1, MOUSE_X
     LW r11, [r1]              ; r11, r12 = posicion del raton
     LI r1, MOUSE_Y
@@ -1915,7 +2017,21 @@ wt_draw:
     JLE wt_due
     ADDI r2, r2, -1
     SW r2, [r1]
-    RET
+    ; A mitad de la espera ya se puede copiar la ventana de arriba si es
+    ; lo unico que cambio: asi lo que se escribe aparece enseguida.
+    CMPI r2, WM_PERIOD-2
+    JGT wt_ret
+    LI r3, wm_full
+    LW r3, [r3]
+    CMPI r3, 0
+    JNE wt_ret
+    ADDI r2, r0, -1
+    LI r3, 4
+    MUL r2, r2, r3
+    LI r1, zorder
+    ADD r1, r1, r2
+    LW r10, [r1]
+    JMP wt_top
 wt_due:
     LI r3, wm_full
     LW r3, [r3]
@@ -1961,7 +2077,7 @@ wm_press:
 pr_find:
     ADDI r13, r13, -1         ; de arriba hacia abajo
     CMPI r13, 0
-    JLT pr_ret
+    JLT wm_unfocus            ; clic fuera de toda ventana
     LI r1, 4
     MUL r1, r13, r1
     LI r2, zorder
@@ -2006,6 +2122,21 @@ pr_shift_done:
     LI r1, 1
     SW r1, [r0]
 pr_top:
+    LW r0, [r10+W_KEYS]       ; el teclado va a esta ventana si lo pidio
+    CMPI r0, 0
+    JNE pr_focus
+    CALL wm_unfocus
+    JMP pr_place
+pr_focus:
+    LI r1, wm_focus
+    LW r0, [r1]
+    CMP r0, r10
+    JEQ pr_place
+    SW r10, [r1]
+    LI r1, wm_full
+    LI r0, 1
+    SW r0, [r1]
+pr_place:
     LW r1, [r10+W_X]
     LW r3, [r10+W_Y]
     SUB r5, r11, r1           ; r5, r6 = posicion dentro de la ventana
@@ -2742,7 +2873,7 @@ name_idle:  .asciz "idle"
 name_sh:    .asciz "sh"
 str_empty:  .byte 0
 
-str_banner:     .asciz "PampaOS 0.4 - kernel P32\n"
+str_banner:     .asciz "PampaOS 0.5 - kernel P32\n"
 str_nodisk:     .asciz "No hay un disco PFS valido. Sistema detenido.\n"
 str_noboot:     .asciz "No se pudo cargar idle o sh desde el disco. Sistema detenido.\n"
 str_nl:         .asciz "\n"
@@ -2774,6 +2905,7 @@ wm_btn:     .word 0           ; boton izquierdo en el tic anterior
 wm_drag:    .word 0           ; ventana que se esta arrastrando, o 0
 wm_dx:      .word 0           ; donde la agarro el raton
 wm_dy:      .word 0
+wm_focus:   .word 0           ; ventana que tiene el teclado, o 0 (la terminal)
 win_table:  .space NWIN*W_SIZE
 namebuf:    .space 24
 argbuf:     .space ARG_MAX

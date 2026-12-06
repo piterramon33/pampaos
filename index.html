@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PampaOS</title>
   <meta name="description" content="Un sistema operativo propio sobre un procesador propio, corriendo en el navegador.">
-  <link rel="stylesheet" href="web/style.css?v=5">
+  <link rel="stylesheet" href="web/style.css?v=6">
 </head>
 <body>
   <header class="top">
@@ -39,6 +39,7 @@
         <div><dt>PC</dt><dd id="st-pc">—</dd></div>
         <div><dt>Imagen</dt><dd id="st-image">—</dd></div>
         <div><dt>Disco</dt><dd id="st-disk">—</dd></div>
+        <div><dt>Teclado</dt><dd id="st-kbd">—</dd></div>
       </dl>
       <h2>Registros</h2>
       <div class="regs" id="regs"></div>
@@ -59,6 +60,7 @@
       <label for="code-name">Nombre del programa</label>
       <input id="code-name" type="text" value="miprog" maxlength="19" autocapitalize="off" autocomplete="off" spellcheck="false">
       <button id="btn-compile" type="button">Compilar y guardar</button>
+      <button id="btn-load" type="button">Abrir del disco</button>
     </div>
     <p class="code-status" id="code-status" role="status"></p>
     <details>
@@ -74,8 +76,10 @@
         <li>Pantalla de 320 por 200: <code>pantalla(1)</code> la enciende y <code>pantalla(0)</code> la apaga; <code>rect(x, y, ancho, alto, color)</code>, <code>punto(x, y, color)</code>, <code>texto(x, y, color, "hola")</code>. Los colores van de 0 a 255; los primeros 16 son los básicos.</li>
         <li>Ratón: <code>var r[3]; raton(r);</code> deja la posición en <code>r[0]</code> y <code>r[1]</code>, y los botones en <code>r[2]</code>.</li>
         <li>Ventanas: <code>var v = ventana(120, 60, "Hola");</code> abre una. Se dibuja adentro con <code>vrect(v, x, y, ancho, alto, color)</code> y <code>vtexto(v, x, y, color, "texto")</code>; <code>boton(v, x, y, ancho, alto, "Texto", numero)</code> agrega un botón.</li>
-        <li>Eventos: <code>var e[3]; t = evento(v, e, 1);</code> espera el próximo. Devuelve 1 por un clic en <code>e[1]</code>, <code>e[2]</code>; 2 por el botón número <code>e[1]</code>; y -1 cuando cerraron la ventana. Con 0 en lugar de 1 no espera. Un programa con ventana se ejecuta con <code>bg nombre</code>.</li>
+        <li>Eventos: <code>var e[3]; t = evento(v, e, 1);</code> espera el próximo. Devuelve 1 por un clic en <code>e[1]</code>, <code>e[2]</code>; 2 por el botón número <code>e[1]</code>; 3 por una tecla (<code>e[1]</code>) si la ventana pidió el teclado con <code>teclas(v, 1)</code>; y -1 cuando cerraron la ventana. Con 0 en lugar de 1 no espera. Un programa con ventana se ejecuta con <code>bg nombre</code>.</li>
         <li>Límites de las ventanas: hasta 6 abiertas, de 24 a 300 de ancho y de 8 a 170 de alto, título de hasta 19 letras y 8 botones que entren enteros. Si algo no cumple, la función devuelve -1.</li>
+        <li>Teclas que recibe una ventana: las letras con su código, 10 Enter, 8 borrar, 127 suprimir, 17 a 20 las flechas (izquierda, derecha, arriba, abajo). Esc no llega: le devuelve el teclado a la terminal.</li>
+        <li>Editar adentro: al compilar, el fuente queda en el disco como <code>nombre.pampa</code>. Si ninguna línea pasa de 48 letras, se cambia con <code>bg editor nombre.pampa</code> y "Abrir del disco" lo trae de vuelta acá.</li>
         <li>Archivos: <code>abrir(nombre, modo)</code> con modo 0 para leer y 1 para escribir, <code>leer(fd, bufer, n)</code>, <code>grabar(fd, bufer, n)</code>, <code>cerrar(fd)</code>, <code>borrar(nombre)</code>.</li>
         <li>Sistema: <code>tics()</code>, <code>pid()</code>, <code>ejecutar(nombre, args)</code>, <code>esperar(pid)</code>, <code>salir()</code>.</li>
       </ul>

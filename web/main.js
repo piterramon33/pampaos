@@ -283,6 +283,7 @@ function renderPanel() {
 
   const kb = Math.floor(pfs.freeSectors(disk) / 2);
   $('st-disk').textContent = `${kb} KB libres${persistent ? '' : ' (sin guardar)'}`;
+  $('st-kbd').textContent = keyboardOwner() ? 'una ventana (Esc lo devuelve)' : 'la terminal';
 
   // La forma de la tabla de procesos sale de los símbolos del kernel.
   const rows = [];
@@ -306,13 +307,23 @@ function renderPanel() {
 
 // --- Teclado --------------------------------------------------------------
 
-screen.addEventListener('click', () => {
+// La ventana de PampaOS que tiene el teclado, o 0 si lo tiene la terminal.
+function keyboardOwner() {
+  return system ? cpu.dv.getInt32(system.symbols.wm_focus, true) : 0;
+}
+
+screen.addEventListener('click', (e) => {
+  // Un clic en la terminal le devuelve el teclado: el kernel solo ve los
+  // clics de la pantalla gráfica, así que se le avisa con Esc.
+  if (e.target !== display && keyboardOwner()) cpu.pushKey(27);
   if (!String(getSelection())) keys.focus({ preventScroll: true });
 });
 
+const SPECIAL_KEYS = { Enter: 10, Backspace: 8, Delete: 127, ArrowLeft: 17, ArrowRight: 18, ArrowUp: 19, ArrowDown: 20 };
+
 keys.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') cpu.pushKey(10);
-  else if (e.key === 'Backspace') cpu.pushKey(8);
+  if (Object.hasOwn(SPECIAL_KEYS, e.key)) cpu.pushKey(SPECIAL_KEYS[e.key]);
+  else if (e.key === 'Escape' && keyboardOwner()) cpu.pushKey(27);
   else if (e.key.toLowerCase() === 'c' && e.ctrlKey) cpu.pushKey(3);
   else return;
   e.preventDefault();
@@ -363,13 +374,15 @@ $('btn-format').addEventListener('click', () => {
 
 // --- Programar en Pampa -----------------------------------------------------
 
-const SAMPLE = `// Tabla de multiplicar. Probalo en la terminal: miprog 7
+const SAMPLE = `// Tabla de multiplicar. Probalo: miprog 7
 func numero(texto) {
   var n = 0;
   var i = 0;
-  mientras (byte(texto, i) >= '0' && byte(texto, i) <= '9') {
-    n = n * 10 + byte(texto, i) - '0';
+  var c = byte(texto, 0);
+  mientras (c >= '0' && c <= '9') {
+    n = n * 10 + c - '0';
     i = i + 1;
+    c = byte(texto, i);
   }
   devolver n;
 }
@@ -379,8 +392,12 @@ func principal(args) {
   si (n == 0) { n = 3; }
   var i = 1;
   mientras (i <= 10) {
-    escribir_num(n); escribir(" x "); escribir_num(i);
-    escribir(" = "); escribir_num(n * i); escribir("\\n");
+    escribir_num(n);
+    escribir(" x ");
+    escribir_num(i);
+    escribir(" = ");
+    escribir_num(n * i);
+    escribir("\\n");
     i = i + 1;
   }
 }
@@ -412,6 +429,61 @@ codeSrc.addEventListener('keydown', (e) => {
   codeSrc.setRangeText('  ', codeSrc.selectionStart, codeSrc.selectionEnd, 'end');
 });
 
+// El disco se puede leer o cambiar desde afuera solo cuando el kernel no lo
+// está usando.
+function diskReady() {
+  for (let i = 0; i < 1000 && !cpu.diskSettled; i++) cpu.run(1000);
+  if (!cpu.diskSettled) codeStatus('La máquina está ocupada con el disco. Probá de nuevo en un momento.', true);
+  return cpu.diskSettled;
+}
+
+// El fuente de un programa se guarda en el disco como NOMBRE.pampa, para
+// poder abrirlo con el editor de PampaOS. Devuelve ese nombre, o null si no
+// se puede (el nombre no entra, o el texto no es ASCII).
+function sourceFile(name, source) {
+  const file = `${name}.pampa`;
+  return file.length <= 19 && /^[\n\x20-\x7e]*$/.test(source) ? file : null;
+}
+
+// Los límites de os/programs/editor.pampa.
+function editorCanOpen(source) {
+  return source.length <= 4000 && source.split('\n').every((line) => line.length <= 48);
+}
+
+let loadArmed = 0;
+
+$('btn-load').addEventListener('click', () => {
+  if (!system) return;
+  const name = codeName.value.trim();
+  const file = `${name}.pampa`;
+  if (!/^[a-z][a-z0-9_]{0,12}$/.test(name)) {
+    codeStatus('Para abrir del disco, el nombre tiene que tener hasta 13 caracteres: se busca el archivo NOMBRE.pampa.', true);
+    return;
+  }
+  if (!diskReady()) return;
+  const data = pfs.read(disk, file);
+  if (!data) {
+    codeStatus(`No hay un archivo "${file}" en el disco. Se crea al compilar, o con: bg editor ${file}`, true);
+    return;
+  }
+  const text = String.fromCharCode(...data);
+  // No pisa sin avisar lo que hay escrito en el cuadro.
+  const btn = $('btn-load');
+  const current = codeSrc.value.replace(/\r\n?/g, '\n');
+  if (current.trim() && current !== text && current !== SAMPLE && !loadArmed) {
+    btn.textContent = 'Reemplaza lo escrito. Confirmar';
+    loadArmed = setTimeout(() => { loadArmed = 0; btn.textContent = 'Abrir del disco'; }, 4000);
+    return;
+  }
+  clearTimeout(loadArmed);
+  loadArmed = 0;
+  btn.textContent = 'Abrir del disco';
+  codeSrc.value = text;
+  codeStatus(`Abierto "${file}" del disco (${data.length} bytes).`, false);
+});
+
+let compileArmed = 0;
+
 $('btn-compile').addEventListener('click', () => {
   if (!system) return;
   const name = codeName.value.trim();
@@ -431,17 +503,27 @@ $('btn-compile').addEventListener('click', () => {
     codeStatus(`No compila. ${e.message}`, true);
     return;
   }
+  // Compilar reinicia la máquina. Si hay ventanas abiertas (un editor con
+  // cambios sin guardar, por ejemplo) se pide confirmar con otro clic.
+  const btn = $('btn-compile');
+  if (cpu.dv.getInt32(system.symbols.zcount, true) > 0 && !compileArmed) {
+    btn.textContent = 'Se cierran las ventanas. Confirmar';
+    compileArmed = setTimeout(() => { compileArmed = 0; btn.textContent = 'Compilar y guardar'; }, 4000);
+    return;
+  }
+  clearTimeout(compileArmed);
+  compileArmed = 0;
+  btn.textContent = 'Compilar y guardar';
   // El kernel trabaja con su propia copia de la tabla del disco: para agregar
   // un archivo desde afuera hay que esperar a que termine lo que esté
   // haciendo, escribir, y reiniciar la máquina para que lo vuelva a leer.
-  for (let i = 0; i < 1000 && !cpu.diskSettled; i++) cpu.run(1000);
-  if (!cpu.diskSettled) {
-    codeStatus('La máquina está ocupada con el disco. Probá de nuevo en un momento.', true);
-    return;
-  }
+  if (!diskReady()) return;
+  const source = codeSrc.value.replace(/\r\n?/g, '\n');
+  const file = sourceFile(name, source);
   const copy = disk.slice();
   try {
     pfs.write(copy, name, bytes);
+    if (file) pfs.write(copy, file, Uint8Array.from(source, (c) => c.charCodeAt(0)));
   } catch (e) {
     codeStatus(`No se pudo guardar: ${e.message}. Borrá archivos con rm o usá "Formatear disco".`, true);
     return;
@@ -451,7 +533,12 @@ $('btn-compile').addEventListener('click', () => {
   saveDisk();
   frame.reported = false;
   reset();
-  codeStatus(`Listo: "${name}" ocupa ${bytes.length} bytes y está en el disco. La máquina se reinició; escribí ${name} en la terminal.`, false);
+  let saved = ' El fuente no se guardó en el disco (nombre de más de 13 caracteres, o letras con acento u otros signos fuera de ASCII).';
+  if (file) {
+    saved = ` El fuente quedó en "${file}"`;
+    saved += editorCanOpen(source) ? '.' : ', pero el editor de PampaOS no lo va a abrir: tiene líneas de más de 48 letras o más de 4000 bytes.';
+  }
+  codeStatus(`Listo: "${name}" ocupa ${bytes.length} bytes y está en el disco.${saved} La máquina se reinició; escribí ${name} en la terminal.`, false);
 });
 
 // --- Hoja de ruta ---------------------------------------------------------
@@ -468,8 +555,8 @@ const ROADMAP = [
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],
   ['partial', 'Gestor de ventanas (mover, traer al frente, cerrar; sin cambiar de tamaño)'],
   ['partial', 'Kit de interfaz gráfica (botones, texto y eventos de clic)'],
-  ['pending', 'Editor de texto'],
-  ['pending', 'IDE'],
+  ['partial', 'Editor de texto (con ventana; archivos chicos, sin copiar ni pegar)'],
+  ['partial', 'IDE (se edita adentro; el compilador corre en la página)'],
   ['pending', 'Control de versiones'],
   ['pending', 'Gestor de paquetes'],
   ['pending', 'Base de datos'],

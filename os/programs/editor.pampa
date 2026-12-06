@@ -1,0 +1,220 @@
+// editor: editor de texto con ventana. Uso: bg editor ARCHIVO
+// Flechas para moverse, Enter, borrar y suprimir; el boton Guardar graba.
+// Esc o un clic fuera de la ventana devuelven el teclado a la terminal.
+//
+// El texto entero vive en "buf", con los saltos de linea como byte 10.
+// Limites: 4000 bytes y lineas de hasta 48 letras (lo que entra a lo ancho).
+
+var buf[1001];
+var n = 0;          // bytes de texto
+var pos = 0;        // donde esta el cursor
+var top = 0;        // donde empieza la primera linea visible
+var v;              // la ventana
+var nombre;
+var sucio = 0;
+var linea[13];
+
+func ini_linea(p) {
+  mientras (p > 0 && byte(buf, p - 1) != 10) { p = p - 1; }
+  devolver p;
+}
+
+func fin_linea(p) {
+  mientras (p < n && byte(buf, p) != 10) { p = p + 1; }
+  devolver p;
+}
+
+func estado(texto) {
+  vrect(v, 58, 0, 234, 15, 7);
+  vtexto(v, 60, 4, 0, texto);
+}
+
+func marcar() {
+  si (sucio == 0) { sucio = 1; estado("sin guardar"); }
+}
+
+// Pone el caracter c donde esta el cursor. Devuelve 0 si no entra.
+func insertar(c) {
+  var i = n;
+  si (n >= 4000) { devolver 0; }
+  si (c != 10 && fin_linea(pos) - ini_linea(pos) >= 48) { devolver 0; }
+  mientras (i > pos) { ponerbyte(buf, i, byte(buf, i - 1)); i = i - 1; }
+  ponerbyte(buf, pos, c);
+  n = n + 1;
+  pos = pos + 1;
+  devolver 1;
+}
+
+// Saca el byte que esta en p. No une dos lineas si el resultado no entra.
+func quitar(p) {
+  var i = p;
+  si (p < 0 || p >= n) { devolver 0; }
+  si (byte(buf, p) == 10 && (p - ini_linea(p)) + (fin_linea(p + 1) - p - 1) > 48) { devolver 0; }
+  mientras (i < n - 1) { ponerbyte(buf, i, byte(buf, i + 1)); i = i + 1; }
+  n = n - 1;
+  devolver 1;
+}
+
+func subir() {
+  var a = ini_linea(pos);
+  var col = pos - a;
+  si (a == 0) { devolver 0; }
+  pos = ini_linea(a - 1) + col;
+  si (pos > a - 1) { pos = a - 1; }
+  devolver 1;
+}
+
+func bajar() {
+  var col = pos - ini_linea(pos);
+  var f = fin_linea(pos);
+  si (f >= n) { devolver 0; }
+  pos = f + 1 + col;
+  si (pos > fin_linea(f + 1)) { pos = fin_linea(f + 1); }
+  devolver 1;
+}
+
+func tecla(c) {
+  si (c == 17) { si (pos > 0) { pos = pos - 1; } devolver 0; }
+  si (c == 18) { si (pos < n) { pos = pos + 1; } devolver 0; }
+  si (c == 19) { devolver subir(); }
+  si (c == 20) { devolver bajar(); }
+  si (c == 8) {
+    si (pos > 0 && quitar(pos - 1)) { pos = pos - 1; marcar(); }
+    devolver 0;
+  }
+  si (c == 127) { si (quitar(pos)) { marcar(); } devolver 0; }
+  si (c == 10 || (c >= 32 && c <= 126)) { si (insertar(c)) { marcar(); } }
+  devolver 0;
+}
+
+// Un clic lleva el cursor a esa letra.
+func clic(x, y) {
+  var r = (y - 16) / 8;
+  var p = top;
+  var f;
+  si (y < 16) { devolver 0; }
+  mientras (r > 0) {
+    f = fin_linea(p);
+    si (f >= n) { r = 0; } sino { p = f + 1; r = r - 1; }
+  }
+  pos = p + (x + 1) / 6;
+  si (pos > fin_linea(p)) { pos = fin_linea(p); }
+  devolver 1;
+}
+
+func dibujar() {
+  var p;
+  var i;
+  var r = 0;
+  var c = 0;
+  var inicio;
+  // La linea del cursor tiene que quedar entre las 18 visibles.
+  si (pos < top) { top = ini_linea(pos); }
+  i = top;
+  mientras (i < pos) { si (byte(buf, i) == 10) { c = c + 1; } i = i + 1; }
+  mientras (c >= 18) { top = fin_linea(top) + 1; c = c - 1; }
+
+  vrect(v, 0, 16, 292, 146, 15);
+  p = top;
+  mientras (r < 18 && p <= n) {
+    inicio = p;
+    i = 0;
+    mientras (p < n && byte(buf, p) != 10) {
+      ponerbyte(linea, i, byte(buf, p));
+      i = i + 1;
+      p = p + 1;
+    }
+    ponerbyte(linea, i, 0);
+    vtexto(v, 2, 17 + r * 8, 0, linea);
+    si (pos >= inicio && pos <= p) { vrect(v, 1 + (pos - inicio) * 6, 16 + r * 8, 1, 9, 4); }
+    p = p + 1;
+    r = r + 1;
+  }
+}
+
+// Lee el archivo. Devuelve 0 si no es un texto que el editor pueda guardar
+// despues igual que como estaba. Un archivo que no existe queda vacio.
+func cargar() {
+  var fd = abrir(nombre, 0);
+  var k;
+  var i = 0;
+  var largo = 0;
+  si (fd < 0) { devolver 1; }
+  mientras (n <= 4000) {
+    k = leer(fd, buf + n, 4001 - n);
+    si (k <= 0) { romper; }
+    n = n + k;
+  }
+  cerrar(fd);
+  si (n > 4000) { devolver 0; }
+  mientras (i < n) {
+    k = byte(buf, i);
+    si (k == 10) {
+      largo = 0;
+    } sino {
+      largo = largo + 1;
+      si (k < 32 || k > 126 || largo > 48) { devolver 0; }
+    }
+    i = i + 1;
+  }
+  devolver 1;
+}
+
+func guardar() {
+  var fd = abrir(nombre, 1);
+  var k = 0;
+  var m;
+  si (fd < 0) { devolver 0; }
+  mientras (k < n) {
+    m = grabar(fd, buf + k, n - k);
+    si (m <= 0) { romper; }
+    k = k + m;
+  }
+  cerrar(fd);
+  devolver k == n;
+}
+
+func principal(args) {
+  var e[3];
+  var t;
+  var cambio;
+  nombre = args;
+  si (byte(args, 0) == 0) {
+    escribir("uso: bg editor ARCHIVO\n");
+    devolver 0;
+  }
+  si (cargar() == 0) {
+    escribir("editor: no puedo abrir ese archivo. Tiene que ser texto sin acentos,\n");
+    escribir("de hasta 4000 bytes y con lineas de hasta 48 letras.\n");
+    devolver 0;
+  }
+  v = ventana(292, 162, "Editor");
+  si (v < 0) {
+    escribir("editor: no se pudo abrir la ventana\n");
+    devolver 0;
+  }
+  boton(v, 2, 1, 52, 13, "Guardar", 1);
+  estado(nombre);
+  teclas(v, 1);
+  dibujar();
+  mientras (1) {
+    t = evento(v, e, 1);
+    cambio = 0;
+    // Atiende todo lo que haya llegado antes de volver a dibujar.
+    mientras (t > 0) {
+      si (t == 3) { tecla(e[1]); cambio = 1; }
+      si (t == 1) { si (clic(e[1], e[2])) { cambio = 1; } }
+      si (t == 2) {
+        si (guardar()) {
+          sucio = 0;
+          estado("guardado");
+        } sino {
+          estado("no se pudo guardar: reintenta");
+        }
+      }
+      t = evento(v, e, 0);
+    }
+    si (t < 0) { romper; }
+    si (cambio) { dibujar(); }
+  }
+}

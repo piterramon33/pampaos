@@ -25,6 +25,8 @@ read_key:
     JEQ backspace
     CMPI r0, 32               ; ignora otros caracteres de control
     JLT read_key
+    CMPI r0, 127              ; y suprimir
+    JGE read_key
     CMPI r9, LINE_MAX
     JGE read_key
     ADD r2, r8, r9
@@ -203,6 +205,7 @@ s_help:
     .ascii "Con ventana (van con bg adelante, y se pueden abrir varios):\n"
     .ascii "  bg contador        botones que suman y restan\n"
     .ascii "  bg reloj           cuenta los tics\n"
+    .ascii "  bg editor ARCHIVO  editor de texto (Esc devuelve el teclado)\n"
     .asciz "Ctrl+C corta el programa en primer plano.\n"
 
 linebuf: .space 64

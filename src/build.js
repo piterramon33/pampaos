@@ -16,7 +16,7 @@ export const PROGRAMS = [
 ];
 
 // Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
-export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj'];
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor'];
 
 // Archivos fuente que hacen falta para armar el sistema.
 export const SOURCES = [
@@ -27,6 +27,8 @@ export const SOURCES = [
 
 // El kernel no carga programas más grandes que esto (PROG_MAX en kernel.asm).
 const MAX_PROGRAM_SIZE = 0x3000;
+// Y en memoria, con sus variables, tiene que dejarle lugar a la pila.
+const MAX_PROGRAM_MEMORY = 0x3800;
 
 // Reemplaza cada `.include "ruta"` por el contenido del archivo.
 async function expand(path, read, stack = []) {
@@ -79,10 +81,17 @@ function fontAsm(glyphs) {
 // Ensambla un programa de usuario y controla que entre en un proceso.
 function assembleProgram(name, source) {
   const { bytes } = assembleNamed(name, source);
-  if (bytes.length > MAX_PROGRAM_SIZE) {
-    throw new Error(`${name}: ocupa ${bytes.length} bytes y el máximo es ${MAX_PROGRAM_SIZE}`);
+  if (bytes.length > MAX_PROGRAM_MEMORY) {
+    throw new Error(`${name}: ocupa ${bytes.length} bytes en memoria y el máximo es ${MAX_PROGRAM_MEMORY}`);
   }
-  return bytes;
+  // Los ceros del final (variables y arreglos sin valor inicial) no se
+  // guardan: el kernel entrega la memoria del proceso ya en cero.
+  let end = bytes.length;
+  while (end > 0 && bytes[end - 1] === 0) end--;
+  if (end > MAX_PROGRAM_SIZE) {
+    throw new Error(`${name}: ocupa ${end} bytes y el máximo es ${MAX_PROGRAM_SIZE}`);
+  }
+  return bytes.slice(0, end);
 }
 
 // Compila un programa escrito en Pampa. Devuelve los bytes listos para
