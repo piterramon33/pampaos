@@ -1,0 +1,111 @@
+// H64: el resumen (hash) de PampaOS. De cualquier cantidad de bytes saca 64
+// bits que cambian por completo si cambia un solo bit de la entrada.
+// Lo usan resumen, cifra y cadena con "#usar h64".
+//
+// Es una esponja: un estado de cuatro palabras de 32 bits (a, b, c, d). Los
+// bytes entran de a cuatro en la palabra a, y despues de cada tanda el estado
+// se revuelve con sumas, giros y XOR. Al final entra el largo, se revuelve
+// mas y el resumen son a y b.
+//
+// Es para aprender: 64 bits son pocos (dos entradas con el mismo resumen se
+// encuentran probando unos miles de millones) y nadie lo analizo.
+//
+//   h_ini();  h_byte(x) o h_palabra(v) las veces que haga falta;  h_fin();
+//   el resultado queda en h_a y h_b.
+
+var h_a;
+var h_b;
+var h_c;
+var h_d;
+var h_w;            // la palabra que se esta juntando
+var h_k;            // cuantos bytes tiene (0 a 3)
+var h_n;            // bytes que entraron en total
+
+// Una vuelta: cada linea suma una palabra a otra, mezcla con XOR y gira.
+// ">>" arrastra el signo, asi que cada giro limpia los bits que sobran.
+func h_mezcla(vueltas) {
+  mientras (vueltas > 0) {
+    h_a = h_a + h_b; h_d = h_d ^ h_a; h_d = (h_d << 16) | ((h_d >> 16) & 0xffff);
+    h_c = h_c + h_d; h_b = h_b ^ h_c; h_b = (h_b << 12) | ((h_b >> 20) & 0xfff);
+    h_a = h_a + h_b; h_d = h_d ^ h_a; h_d = (h_d << 8) | ((h_d >> 24) & 0xff);
+    h_c = h_c + h_d; h_b = h_b ^ h_c; h_b = (h_b << 7) | ((h_b >> 25) & 0x7f);
+    vueltas = vueltas - 1;
+  }
+}
+
+func h_ini() {
+  h_a = 0x50414d50;
+  h_b = 0x41533634;
+  h_c = 0x9e3779b9;
+  h_d = 0x7f4a7c15;
+  h_w = 0;
+  h_k = 0;
+  h_n = 0;
+}
+
+func h_byte(x) {
+  h_w = h_w | ((x & 255) << (h_k * 8));
+  h_k = h_k + 1;
+  h_n = h_n + 1;
+  si (h_k == 4) {
+    h_a = h_a ^ h_w;
+    h_mezcla(4);
+    h_w = 0;
+    h_k = 0;
+  }
+}
+
+// Los cuatro bytes de un numero, del mas bajo al mas alto.
+func h_palabra(v) {
+  h_byte(v);
+  h_byte(v >> 8);
+  h_byte(v >> 16);
+  h_byte(v >> 24);
+}
+
+// Un texto terminado en cero.
+func h_texto(p) {
+  var i = 0;
+  mientras (byte(p, i) != 0) { h_byte(byte(p, i)); i = i + 1; }
+}
+
+func h_fin() {
+  var n = h_n;
+  h_byte(0x80);
+  mientras (h_k != 0) { h_byte(0); }
+  h_d = h_d ^ n;
+  h_c = h_c ^ 255;
+  h_mezcla(8);
+}
+
+// Guarda y recupera el estado a medio camino (7 numeros), para no repetir
+// el principio cuando solo cambia el final de la entrada.
+func h_guardar(p) {
+  p[0] = h_a; p[1] = h_b; p[2] = h_c; p[3] = h_d; p[4] = h_w; p[5] = h_k; p[6] = h_n;
+}
+
+func h_volver(p) {
+  h_a = p[0]; h_b = p[1]; h_c = p[2]; h_d = p[3]; h_w = p[4]; h_k = p[5]; h_n = p[6];
+}
+
+// Escribe en p, desde i, los 8 digitos hexadecimales de v.
+func h_hexa(p, i, v) {
+  var s = 28;
+  var x;
+  mientras (s >= 0) {
+    x = (v >> s) & 15;
+    si (x < 10) { ponerbyte(p, i, '0' + x); } sino { ponerbyte(p, i, 'a' + x - 10); }
+    i = i + 1;
+    s = s - 4;
+  }
+}
+
+var h_dig[5];
+
+// Muestra el resumen: 16 digitos.
+func h_mostrar(a, b) {
+  h_hexa(h_dig, 0, a);
+  h_hexa(h_dig, 8, b);
+  ponerbyte(h_dig, 16, 0);
+  escribir(h_dig);
+}

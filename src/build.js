@@ -17,7 +17,11 @@ export const PROGRAMS = [
 ];
 
 // Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
-export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador'];
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador', 'resumen', 'cifra', 'cadena'];
+
+// Partes en Pampa que comparten varios programas (os/lib/NOMBRE.pampa). Un
+// programa las trae con un renglon "#usar NOMBRE".
+export const PAMPA_LIBS = ['h64'];
 
 // El sitio de ejemplo que viene en el disco (os/sitio/): lo entrega `servidor`.
 export const SITE = ['index.htm', 'red.htm', 'pampa.htm'];
@@ -36,6 +40,7 @@ export const SOURCES = [
   'os/kernel.asm', 'os/lib/sys.inc', 'os/lib/ulib.inc', 'os/lib/font.txt',
   ...PROGRAMS.map((name) => `os/programs/${name}.asm`),
   ...PAMPA_PROGRAMS.map((name) => `os/programs/${name}.pampa`),
+  ...PAMPA_LIBS.map((name) => `os/lib/${name}.pampa`),
   ...PACKAGES.flatMap((p) => [...p.pampa.map((name) => `os/paquetes/${name}.pampa`), ...p.text.map((name) => `os/paquetes/${name}`)]),
   ...SITE.map((name) => `os/sitio/${name}`),
 ];
@@ -53,6 +58,18 @@ async function expand(path, read, stack = []) {
   for (const line of text.split(/\r?\n/)) {
     const m = /^\s*\.include\s+"([^"]+)"\s*(;.*)?$/.exec(line);
     out.push(m ? await expand(m[1], read, [...stack, path]) : line);
+  }
+  return out.join('\n');
+}
+
+// Reemplaza cada renglon "#usar NOMBRE" por el texto de os/lib/NOMBRE.pampa.
+// Es cosa del armado del sistema, no del lenguaje: el compilador no lo conoce.
+async function withLibs(source, read) {
+  const out = [];
+  for (const line of source.split(/\r?\n/)) {
+    const m = /^#usar ([a-z0-9_]+)\s*$/.exec(line);
+    if (m && !PAMPA_LIBS.includes(m[1])) throw new Error(`no existe la parte "${m[1]}"`);
+    out.push(m ? (await read(`os/lib/${m[1]}.pampa`)).replace(/\r\n/g, '\n') : line);
   }
   return out.join('\n');
 }
@@ -136,8 +153,8 @@ export async function buildSystem(read, { extra = {}, pampa = {} } = {}) {
 
   const programs = {};
   for (const [name, source] of Object.entries(sources)) programs[name] = assembleProgram(name, source);
-  for (const name of PAMPA_PROGRAMS) programs[name] = compileProgram(name, await read(`os/programs/${name}.pampa`));
-  for (const [name, source] of Object.entries(pampa)) programs[name] = compileProgram(name, source);
+  for (const name of PAMPA_PROGRAMS) programs[name] = compileProgram(name, await withLibs(await read(`os/programs/${name}.pampa`), read));
+  for (const [name, source] of Object.entries(pampa)) programs[name] = compileProgram(name, await withLibs(source, read));
 
   // Los paquetes van al disco como un archivo más cada uno.
   for (const { name, version, needs, pampa: sources, text } of PACKAGES) {

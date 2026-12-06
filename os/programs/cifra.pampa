@@ -1,0 +1,301 @@
+// cifra: cifrado de archivos de PampaOS.
+//   cifra cerrar CLAVE ARCHIVO SALIDA    cifra el archivo
+//   cifra abrir CLAVE ARCHIVO SALIDA     lo recupera
+//
+// Como funciona:
+//   1. De la clave salen, con el resumen H64 repetido 65 veces, 16 claves
+//      de vuelta y una clave para el sello.
+//   2. El cifrador es de bloques de 64 bits: dos mitades que pasan por 16
+//      vueltas. En cada una, una mitad se mezcla con la clave de la vuelta
+//      (suma, giro, multiplicacion) y el resultado se le aplica a la otra.
+//   3. No se cifra el archivo directamente. Se cifra un contador que arranca
+//      en un numero distinto para cada archivo, y lo que sale se combina con
+//      los datos con XOR. Por eso abrir y cerrar hacen la misma cuenta.
+//   4. Al final va un sello: el resumen de la clave del sello, el numero de
+//      arranque y el texto original. Si la clave no es o el archivo cambio,
+//      el sello no coincide y no se entrega nada.
+//
+// El archivo cifrado: "PC1\n", 8 bytes del numero de arranque, los datos y
+// 8 bytes de sello.
+//
+// Es para aprender. Nadie analizo este cifrador, la maquina no tiene de
+// donde sacar azar de verdad y la clave queda a la vista en la terminal.
+
+#usar h64
+
+var rk[16];         // claves de vuelta
+var ma;             // clave del sello
+var mb;
+var n0;             // numero de arranque
+var n1;
+var ks[2];          // 8 bytes de flujo
+var cnt;            // bloques de flujo ya usados
+var kp;             // cuantos bytes de ks se gastaron
+
+var ord[16];        // la orden, cortada en palabras
+var buf[64];
+var sal[64];
+var ent;            // archivo de entrada
+var bn;
+var bi;
+var out;            // archivo de salida
+var sn;
+var mal;            // no se pudo grabar
+
+func igual(a, b) {
+  var i = 0;
+  mientras (byte(a, i) == byte(b, i)) {
+    si (byte(a, i) == 0) { devolver 1; }
+    i = i + 1;
+  }
+  devolver 0;
+}
+
+func largo(p) {
+  var i = 0;
+  mientras (byte(p, i) != 0) { i = i + 1; }
+  devolver i;
+}
+
+func claves(clave) {
+  var a;
+  var b;
+  var i = 0;
+  h_ini(); h_texto("cifra"); h_texto(clave); h_fin();
+  a = h_a;
+  b = h_b;
+  // Repetir el resumen hace mas lento probar claves de a una.
+  mientras (i < 64) {
+    h_ini(); h_palabra(a); h_palabra(b); h_texto(clave); h_fin();
+    a = h_a;
+    b = h_b;
+    i = i + 1;
+  }
+  i = 0;
+  mientras (i < 16) {
+    h_ini(); h_palabra(a); h_palabra(b); h_palabra(i); h_fin();
+    rk[i] = h_a;
+    i = i + 1;
+  }
+  h_ini(); h_palabra(a); h_palabra(b); h_palabra(255); h_fin();
+  ma = h_a;
+  mb = h_b;
+}
+
+// Cifra el bloque (n0, n1 + cnt) y deja el resultado en ks.
+func flujo() {
+  var l = n0;
+  var r = n1 + cnt;
+  var t;
+  var i = 0;
+  mientras (i < 16) {
+    t = r + rk[i];
+    t = t ^ ((t << 13) | ((t >> 19) & 0x1fff));
+    t = t * 0x9e3779b1;
+    t = t ^ ((t >> 15) & 0x1ffff);
+    t = l ^ t;
+    l = r;
+    r = t;
+    i = i + 1;
+  }
+  ks[0] = l;
+  ks[1] = r;
+  cnt = cnt + 1;
+  kp = 0;
+}
+
+// El byte de flujo que sigue.
+func mascara() {
+  si (kp == 8) { flujo(); }
+  kp = kp + 1;
+  devolver byte(ks, kp - 1);
+}
+
+// El byte que sigue del archivo de entrada, o -1 si se termino.
+func sig() {
+  si (bi >= bn) {
+    bn = leer(ent, buf, 256);
+    bi = 0;
+    si (bn <= 0) { bn = 0; devolver -1; }
+  }
+  bi = bi + 1;
+  devolver byte(buf, bi - 1);
+}
+
+func volcar() {
+  si (sn > 0 && grabar(out, sal, sn) != sn) { mal = 1; }
+  sn = 0;
+}
+
+func pon(x) {
+  ponerbyte(sal, sn, x);
+  sn = sn + 1;
+  si (sn == 256) { volcar(); }
+}
+
+func pon_palabra(v) {
+  pon(v);
+  pon(v >> 8);
+  pon(v >> 16);
+  pon(v >> 24);
+}
+
+func sig_palabra() {
+  var v = sig();
+  v = v | (sig() << 8);
+  v = v | (sig() << 16);
+  devolver v | (sig() << 24);
+}
+
+func entrada(nombre) {
+  ent = abrir(nombre, 0);
+  bn = 0;
+  bi = 0;
+  devolver ent;
+}
+
+// Termina la salida: si se grabo todo, cifra.tmp pasa a llamarse como se pidio.
+func terminar(salida, bien) {
+  volcar();
+  cerrar(out);
+  si (mal) { escribir("cifra: no se pudo guardar (el disco esta lleno?)\n"); }
+  si (bien && !mal && renombrar("cifra.tmp", salida) == 0) { devolver 1; }
+  borrar("cifra.tmp");
+  devolver 0;
+}
+
+func listo(texto, n, salida) {
+  escribir(texto);
+  escribir_num(n);
+  escribir(" bytes en ");
+  escribir(salida);
+  escribir("\n");
+}
+
+func cerrar_archivo(nombre, salida) {
+  var c;
+  var total = 0;
+  // Primera pasada: el numero de arranque sale del propio texto, de la clave
+  // y de la hora, para que no se repita de un archivo a otro.
+  h_ini(); h_palabra(mb); h_palabra(ma);
+  c = sig();
+  mientras (c >= 0) { h_byte(c); total = total + 1; c = sig(); }
+  cerrar(ent);
+  h_palabra(tics());
+  h_fin();
+  n0 = h_a;
+  n1 = h_b;
+
+  si (entrada(nombre) < 0) { escribir("cifra: no existe ese archivo\n"); devolver; }
+  out = abrir("cifra.tmp", 1);
+  si (out < 0) { cerrar(ent); escribir("cifra: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
+  pon('P'); pon('C'); pon('1'); pon('\n');
+  pon_palabra(n0);
+  pon_palabra(n1);
+  h_ini(); h_palabra(ma); h_palabra(mb); h_palabra(n0); h_palabra(n1);
+  c = sig();
+  mientras (c >= 0) {
+    h_byte(c);
+    pon(c ^ mascara());
+    c = sig();
+  }
+  cerrar(ent);
+  h_fin();
+  pon_palabra(h_a);
+  pon_palabra(h_b);
+  si (terminar(salida, 1)) { listo("cifrado: ", total, salida); }
+}
+
+func abrir_archivo(nombre, salida) {
+  var c;
+  var total = 0;
+  var i;
+  var bien = 1;
+  // Primera pasada: cuanto mide y si empieza como un archivo de cifra.
+  c = sig();
+  mientras (c >= 0) {
+    si (total == 0 && c != 'P') { bien = 0; }
+    si (total == 1 && c != 'C') { bien = 0; }
+    si (total == 2 && c != '1') { bien = 0; }
+    si (total == 3 && c != '\n') { bien = 0; }
+    total = total + 1;
+    c = sig();
+  }
+  cerrar(ent);
+  si (total < 20 || !bien) { escribir("cifra: ese archivo no fue cifrado con cifra\n"); devolver; }
+
+  si (entrada(nombre) < 0) { escribir("cifra: no existe ese archivo\n"); devolver; }
+  out = abrir("cifra.tmp", 1);
+  si (out < 0) { cerrar(ent); escribir("cifra: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
+  sig_palabra();
+  n0 = sig_palabra();
+  n1 = sig_palabra();
+  h_ini(); h_palabra(ma); h_palabra(mb); h_palabra(n0); h_palabra(n1);
+  total = total - 20;
+  i = 0;
+  mientras (i < total) {
+    c = (sig() ^ mascara()) & 255;
+    h_byte(c);
+    pon(c);
+    i = i + 1;
+  }
+  h_fin();
+  bien = (sig_palabra() == h_a);
+  si (sig_palabra() != h_b) { bien = 0; }
+  cerrar(ent);
+  // Con el sello mal no se entrega nada: lo descifrado seria basura.
+  si (!bien) { escribir("cifra: la clave no es esa, o el archivo cambio\n"); }
+  si (terminar(salida, bien)) { listo("recuperado: ", total, salida); }
+}
+
+func uso() {
+  escribir("uso: cifra cerrar CLAVE ARCHIVO SALIDA   cifra el archivo\n");
+  escribir("     cifra abrir CLAVE ARCHIVO SALIDA    lo recupera\n");
+  escribir("La clave es una palabra sin espacios, de hasta 24 letras.\n");
+  escribir("Es para aprender: no protege secretos de verdad.\n");
+}
+
+func principal(args) {
+  var p[4];
+  var n = 0;
+  var i = 0;
+  var c;
+  var en_palabra = 0;
+  si (byte(args, 0) == 0) { uso(); devolver; }
+  // El shell corta el renglon en 62 letras sin avisar: una orden que llega
+  // justa pudo haber perdido el final de un nombre.
+  si (largo(args) >= 56) {
+    escribir("cifra: la orden es muy larga y el shell la pudo haber cortado\n");
+    devolver;
+  }
+  mientras (1) {
+    c = byte(args, i);
+    si (c == ' ' || c == 0) {
+      ponerbyte(ord, i, 0);
+      en_palabra = 0;
+    } sino {
+      ponerbyte(ord, i, c);
+      si (!en_palabra) {
+        si (n < 4) { p[n] = ord + i; }
+        n = n + 1;
+        en_palabra = 1;
+      }
+    }
+    si (c == 0) { romper; }
+    i = i + 1;
+  }
+  si (n != 4 || (!igual(p[0], "cerrar") && !igual(p[0], "abrir"))) { uso(); devolver; }
+  si (largo(p[1]) > 24) { escribir("cifra: la clave lleva hasta 24 letras\n"); devolver; }
+  si (largo(p[2]) > 19 || largo(p[3]) > 19) { escribir("cifra: un nombre lleva hasta 19 letras\n"); devolver; }
+  si (igual(p[2], p[3]) || igual(p[3], "cifra.tmp") || igual(p[2], "cifra.tmp")) {
+    escribir("cifra: la salida tiene que tener otro nombre\n");
+    devolver;
+  }
+  si (entrada(p[2]) < 0) { escribir("cifra: no existe ese archivo\n"); devolver; }
+  claves(p[1]);
+  cnt = 0;
+  kp = 8;
+  sn = 0;
+  mal = 0;
+  si (igual(p[0], "cerrar")) { cerrar_archivo(p[2], p[3]); } sino { abrir_archivo(p[2], p[3]); }
+}

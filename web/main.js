@@ -48,14 +48,15 @@ let paused = false;
 //
 // Al lado de la máquina del visitante (la 1) corre otra igual (la 2), con el
 // mismo sistema y un disco propio que no se guarda. Las une un concentrador.
-// La 2 no tiene teclado: apenas aparece su shell se le escribe la orden que
-// arranca el servidor web.
+// La 2 no tiene teclado: cada vez que su shell queda esperando se le escribe
+// la orden que sigue. Arranca el servidor web y mina dos bloques de su cadena.
 
 const term2 = $('term2');
 const hub = new Hub();
 let text2 = '';
 let dirty2 = true;
-let serverStarted = false;
+const ORDERS2 = ['bg servidor', 'cadena agregar Primer bloque de la maquina 2', 'cadena agregar Segundo bloque de la maquina 2'];
+let order2 = 0;
 
 const cpu2 = new CPU({
   onConsole: (code) => {
@@ -73,14 +74,15 @@ function reset2() {
   hub.attach(cpu2, 2);
   text2 = '';
   dirty2 = true;
-  serverStarted = false;
+  order2 = 0;
   reset2.reported = false;
 }
 
 function tick2() {
-  if (!serverStarted && text2.endsWith('pampa> ')) {
-    serverStarted = true;
-    for (const ch of 'bg servidor\n') cpu2.pushKey(ch.charCodeAt(0));
+  // Cada orden espera a que el shell haya vuelto a mostrar su indicador. No
+  // alcanza con mirar el final: el servidor escribe después del indicador.
+  if (order2 < ORDERS2.length && text2.split('pampa> ').length - 1 > order2) {
+    for (const ch of `${ORDERS2[order2++]}\n`) cpu2.pushKey(ch.charCodeAt(0));
   }
   if (cpu2.halted && !reset2.reported) {
     reset2.reported = true;
@@ -624,8 +626,8 @@ const ROADMAP = [
   ['partial', 'Protocolo de red (propio, entre máquinas P32; no es TCP/IP ni sale a Internet)'],
   ['partial', 'Servidor web (archivos del disco, un pedido por vez; no habla HTTP)'],
   ['partial', 'Navegador (de texto, con enlaces; sin imágenes, estilos ni formularios)'],
-  ['pending', 'Algoritmo de cifrado'],
-  ['pending', 'Blockchain'],
+  ['partial', 'Algoritmo de cifrado (propio, con resumen y sello; para aprender, no protege secretos reales)'],
+  ['partial', 'Blockchain (bloques enganchados, prueba de trabajo y copia entre máquinas; sin firmas ni monedas)'],
   ['pending', 'Motor de videojuegos'],
   ['pending', 'Hipervisor'],
 ];

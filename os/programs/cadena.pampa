@@ -1,0 +1,486 @@
+// cadena: una cadena de bloques chica, para ver como funciona.
+//   cadena agregar TEXTO   mina un bloque nuevo con ese texto
+//   cadena ver             muestra los bloques
+//   cadena revisar         comprueba que nadie haya tocado nada
+//   cadena traer N         baja la cadena de la maquina N y, si es valida y
+//                          mas larga que la propia, la adopta
+//
+// La cadena es el archivo cadena.blq, un renglon por bloque:
+//   INDICE PREVIO TICS NONCE RESUMEN TEXTO
+// PREVIO es el resumen del bloque anterior (16 ceros en el primero). RESUMEN
+// es el H64 de "INDICE PREVIO TICS TEXTO\n" seguido de los 4 bytes del NONCE.
+// Minar es probar un NONCE atras de otro hasta que el resumen empiece con 10
+// bits en cero. Cambiar un bloque le cambia el resumen, y entonces el que
+// sigue ya no engancha.
+//
+// Es para aprender: no hay firmas, ni monedas, ni acuerdo entre muchos nodos,
+// y con un resumen de 64 bits y una prueba de trabajo de un segundo cualquiera
+// puede rehacer la cadena entera.
+
+#usar h64
+
+var buf[64];        // lectura
+var ent;
+var bn;
+var bi;
+var sal[64];        // escritura
+var out;
+var sn;
+var mal;
+var ln[32];         // un renglon: hasta 120 letras
+var hx[5];
+var hv;             // lo que leyo hex8
+var ua;             // resumen del ultimo bloque revisado
+var ub;
+var motivo;         // por que no vale una cadena
+var donde;          // y en que bloque
+var hp;             // en el renglon revisado: donde esta el resumen
+var dp;             //   y donde el texto
+var medio[7];
+var pk[64];         // red
+var ped[8];
+var ak[1];
+
+func igual(a, b) {
+  var i = 0;
+  mientras (byte(a, i) == byte(b, i)) {
+    si (byte(a, i) == 0) { devolver 1; }
+    i = i + 1;
+  }
+  devolver 0;
+}
+
+// Devuelve 1 si a empieza con la palabra b y sigue un espacio o el final.
+func empieza(a, b) {
+  var i = 0;
+  mientras (byte(b, i) != 0) {
+    si (byte(a, i) != byte(b, i)) { devolver 0; }
+    i = i + 1;
+  }
+  devolver byte(a, i) == 0 || byte(a, i) == ' ';
+}
+
+func largo(p) {
+  var i = 0;
+  mientras (byte(p, i) != 0) { i = i + 1; }
+  devolver i;
+}
+
+func entrada(nombre) {
+  ent = abrir(nombre, 0);
+  bn = 0;
+  bi = 0;
+  devolver ent;
+}
+
+func sig() {
+  si (bi >= bn) {
+    bn = leer(ent, buf, 256);
+    bi = 0;
+    si (bn <= 0) { bn = 0; devolver -1; }
+  }
+  bi = bi + 1;
+  devolver byte(buf, bi - 1);
+}
+
+func salida(nombre) {
+  out = abrir(nombre, 1);
+  sn = 0;
+  mal = 0;
+  devolver out;
+}
+
+func volcar() {
+  si (sn > 0 && grabar(out, sal, sn) != sn) { mal = 1; }
+  sn = 0;
+}
+
+func pon(x) {
+  ponerbyte(sal, sn, x);
+  sn = sn + 1;
+  si (sn == 256) { volcar(); }
+}
+
+func hexval(c) {
+  si (c >= '0' && c <= '9') { devolver c - '0'; }
+  si (c >= 'a' && c <= 'f') { devolver c - 'a' + 10; }
+  devolver -1;
+}
+
+// Lee 8 digitos hexadecimales del renglon. Deja el numero en hv.
+func hex8(i) {
+  var k = 0;
+  var x;
+  hv = 0;
+  mientras (k < 8) {
+    x = hexval(byte(ln, i + k));
+    si (x < 0) { devolver 0; }
+    hv = (hv << 4) | x;
+    k = k + 1;
+  }
+  devolver 1;
+}
+
+func es_digito(c) {
+  devolver c >= '0' && c <= '9';
+}
+
+// Escribe v en decimal en p desde i. Devuelve donde termino.
+func decimal(p, i, v) {
+  var d = 1000000000;
+  var empezo = 0;
+  mientras (d > 0) {
+    si (v / d > 0 || empezo || d == 1) {
+      ponerbyte(p, i, '0' + v / d);
+      i = i + 1;
+      empezo = 1;
+    }
+    v = v % d;
+    d = d / 10;
+  }
+  devolver i;
+}
+
+// Revisa el renglon que esta en ln (L letras) como el bloque numero n, que
+// tiene que enganchar con ua, ub. Si vale, ua y ub pasan a ser su resumen.
+func bloque(n, L) {
+  var i = 0;
+  var v = 0;
+  var k;
+  var d;
+  var nonce;
+  var ha;
+  var hb;
+  var c;
+  motivo = "el renglon no tiene la forma de un bloque";
+  mientras (es_digito(byte(ln, i)) && i < 9) {
+    v = v * 10 + byte(ln, i) - '0';
+    i = i + 1;
+  }
+  si (i == 0 || byte(ln, i) != ' ' || (i > 1 && byte(ln, 0) == '0')) { devolver 0; }
+  si (v != n) { motivo = "el numero de bloque no es el que sigue"; devolver 0; }
+  i = i + 1;
+  h_hexa(hx, 0, ua);
+  h_hexa(hx, 8, ub);
+  k = 0;
+  mientras (k < 16) {
+    si (hexval(byte(ln, i + k)) < 0) { devolver 0; }
+    k = k + 1;
+  }
+  k = 0;
+  mientras (k < 16) {
+    si (byte(ln, i + k) != byte(hx, k)) { motivo = "no engancha con el bloque anterior"; devolver 0; }
+    k = k + 1;
+  }
+  i = i + 16;
+  si (byte(ln, i) != ' ') { devolver 0; }
+  i = i + 1;
+  k = i;
+  mientras (es_digito(byte(ln, i)) && i - k < 10) { i = i + 1; }
+  si (i == k || byte(ln, i) != ' ') { devolver 0; }
+  d = i;
+  i = i + 1;
+  si (!hex8(i) || byte(ln, i + 8) != ' ') { devolver 0; }
+  nonce = hv;
+  i = i + 9;
+  hp = i;
+  si (!hex8(i)) { devolver 0; }
+  ha = hv;
+  si (!hex8(i + 8) || byte(ln, i + 16) != ' ') { devolver 0; }
+  hb = hv;
+  i = i + 17;
+  dp = i;
+  si (L - i < 1 || L - i > 47) { devolver 0; }
+  k = i;
+  mientras (k < L) {
+    c = byte(ln, k);
+    si (c < 32 || c > 126) { devolver 0; }
+    k = k + 1;
+  }
+  h_ini();
+  k = 0;
+  mientras (k < d) { h_byte(byte(ln, k)); k = k + 1; }
+  h_byte(' ');
+  k = i;
+  mientras (k < L) { h_byte(byte(ln, k)); k = k + 1; }
+  h_byte('\n');
+  h_palabra(nonce);
+  h_fin();
+  si (h_a != ha || h_b != hb) { motivo = "el resumen no corresponde a lo que dice el bloque"; devolver 0; }
+  si (((h_a >> 22) & 0x3ff) != 0) { motivo = "le falta la prueba de trabajo"; devolver 0; }
+  ua = h_a;
+  ub = h_b;
+  devolver 1;
+}
+
+// Revisa una cadena entera. Devuelve cuantos bloques tiene, -1 si no existe
+// el archivo o -2 si no vale (motivo y donde dicen por que).
+func revisar(nombre, mostrar) {
+  var n = 0;
+  var L;
+  var c;
+  ua = 0;
+  ub = 0;
+  donde = 0;
+  si (entrada(nombre) < 0) { devolver -1; }
+  mientras (1) {
+    donde = n;
+    L = 0;
+    c = sig();
+    si (c < 0) { romper; }
+    // Un renglon mas largo que el lugar que hay no se guarda: se rechaza.
+    mientras (c >= 0 && c != '\n') {
+      si (L < 120) { ponerbyte(ln, L, c); }
+      L = L + 1;
+      c = sig();
+    }
+    si (c < 0) { motivo = "el ultimo renglon no termina"; n = -2; romper; }
+    si (L > 120) { motivo = "el renglon es muy largo"; n = -2; romper; }
+    ponerbyte(ln, L, 0);
+    si (!bloque(n, L)) { n = -2; romper; }
+    si (mostrar) {
+      escribir_num(n);
+      escribir("  ");
+      ponerbyte(ln, hp + 16, 0);
+      escribir(ln + hp);
+      escribir("  ");
+      escribir(ln + dp);
+      escribir("\n");
+    }
+    n = n + 1;
+  }
+  cerrar(ent);
+  si (n == 0) { motivo = "el archivo esta vacio"; devolver -2; }
+  devolver n;
+}
+
+func rota(quien) {
+  escribir(quien);
+  escribir(" no vale. Bloque ");
+  escribir_num(donde);
+  escribir(": ");
+  escribir(motivo);
+  escribir(".\n");
+}
+
+func ver(mostrar) {
+  var n = revisar("cadena.blq", mostrar);
+  si (n == -1) { escribir("Todavia no hay cadena. Empezala con: cadena agregar TEXTO\n"); devolver; }
+  si (n < 0) { rota("La cadena"); devolver; }
+  escribir("cadena en orden: ");
+  escribir_num(n);
+  escribir(" bloques\n");
+}
+
+func agregar(texto) {
+  var n;
+  var i;
+  var k;
+  var c;
+  var nonce = 0;
+  var fin;
+  n = largo(texto);
+  si (n < 1 || n > 47) { escribir("cadena: el texto lleva de 1 a 46 letras\n"); devolver; }
+  i = 0;
+  mientras (i < n) {
+    c = byte(texto, i);
+    si (c < 32 || c > 126) { escribir("cadena: el texto lleva solo letras y signos comunes\n"); devolver; }
+    i = i + 1;
+  }
+  n = revisar("cadena.blq", 0);
+  si (n == -2) { rota("La cadena"); escribir("No agrego bloques sobre una cadena rota.\n"); devolver; }
+  si (n < 0) { n = 0; }
+
+  // "INDICE PREVIO TICS" va a ln; de ahi sale el principio del resumen.
+  fin = decimal(ln, 0, n);
+  ponerbyte(ln, fin, ' ');
+  h_hexa(ln, fin + 1, ua);
+  h_hexa(ln, fin + 9, ub);
+  ponerbyte(ln, fin + 17, ' ');
+  fin = decimal(ln, fin + 18, tics());
+  h_ini();
+  i = 0;
+  mientras (i < fin) { h_byte(byte(ln, i)); i = i + 1; }
+  h_byte(' ');
+  h_texto(texto);
+  h_byte('\n');
+  // Hasta aca el resumen es igual para todos los intentos: se guarda y cada
+  // intento sigue desde ahi con su nonce.
+  h_guardar(medio);
+  mientras (1) {
+    h_volver(medio);
+    h_palabra(nonce);
+    h_fin();
+    si (((h_a >> 22) & 0x3ff) == 0) { romper; }
+    nonce = nonce + 1;
+  }
+
+  // PFS no agrega al final de un archivo: se copia la cadena y se suma el bloque.
+  si (salida("cadena.tmp") < 0) { escribir("cadena: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
+  si (n > 0 && entrada("cadena.blq") >= 0) {
+    c = sig();
+    mientras (c >= 0) { pon(c); c = sig(); }
+    cerrar(ent);
+  }
+  i = 0;
+  mientras (i < fin) { pon(byte(ln, i)); i = i + 1; }
+  pon(' ');
+  h_hexa(hx, 0, nonce);
+  k = 0;
+  mientras (k < 8) { pon(byte(hx, k)); k = k + 1; }
+  pon(' ');
+  h_hexa(hx, 0, h_a);
+  h_hexa(hx, 8, h_b);
+  k = 0;
+  mientras (k < 16) { pon(byte(hx, k)); k = k + 1; }
+  pon(' ');
+  i = 0;
+  mientras (byte(texto, i) != 0) { pon(byte(texto, i)); i = i + 1; }
+  pon('\n');
+  volcar();
+  cerrar(out);
+  si (mal || renombrar("cadena.tmp", "cadena.blq") != 0) {
+    borrar("cadena.tmp");
+    escribir("cadena: no se pudo guardar (el disco esta lleno?)\n");
+    devolver;
+  }
+  escribir("bloque ");
+  escribir_num(n);
+  escribir(" minado en ");
+  escribir_num(nonce + 1);
+  escribir(" intentos: ");
+  h_mostrar(h_a, h_b);
+  escribir("\n");
+}
+
+// Baja cadena.blq de la maquina maq a cadena.rem, con el mismo protocolo que
+// usa el navegador contra servidor. Devuelve 0 si llego entera.
+func bajar(maq) {
+  var srv = maq * 256 + 80;
+  var idp = tics() & 255;
+  var esperado = 0;
+  var sin = 0;
+  var total = 0;
+  var r;
+  var tipo;
+  var seq;
+  var i;
+  ponerbyte(ped, 0, 'P');
+  ponerbyte(ped, 1, idp);
+  ponerbyte(ped, 2, 0);
+  i = 0;
+  mientras (byte("cadena.blq", i) != 0) { ponerbyte(ped, i + 3, byte("cadena.blq", i)); i = i + 1; }
+  ponerbyte(ak, 0, 'A');
+  ponerbyte(ak, 1, idp);
+  red_enviar(srv, ped, 13);
+  mientras (1) {
+    r = red_recibir(pk, 240, 150);
+    si (r < 0) {
+      sin = sin + 1;
+      si (sin > 11) {
+        si (esperado == 0) { escribir("cadena: esa maquina no responde (tiene que estar corriendo servidor)\n"); }
+        sino { escribir("cadena: la cadena llego hasta la mitad y no siguio\n"); }
+        devolver -1;
+      }
+      si (esperado == 0) { red_enviar(srv, ped, 13); }
+      continuar;
+    }
+    si (r < 3 || red_origen() != srv || (byte(pk, 1) & 255) != idp) { continuar; }
+    tipo = byte(pk, 0);
+    seq = byte(pk, 2) & 255;
+    si (tipo != 'D' && tipo != 'F' && tipo != 'E') { continuar; }
+    ponerbyte(ak, 2, seq);
+    si (esperado > 0 && seq == ((esperado - 1) & 255)) {
+      red_enviar(srv, ak, 3);
+      continuar;
+    }
+    si (seq != (esperado & 255)) { continuar; }
+    sin = 0;
+    si (tipo == 'E') {
+      red_enviar(srv, ak, 3);
+      escribir("cadena: esa maquina no tiene una cadena\n");
+      devolver -1;
+    }
+    total = total + r - 3;
+    si (total > 200000) { escribir("cadena: esa cadena es demasiado grande\n"); devolver -1; }
+    i = 3;
+    mientras (i < r) { pon(byte(pk, i)); i = i + 1; }
+    red_enviar(srv, ak, 3);
+    esperado = esperado + 1;
+    si (tipo == 'F') { devolver 0; }
+  }
+}
+
+func traer(texto) {
+  var maq = 0;
+  var i = 0;
+  var nr;
+  var nl;
+  var r;
+  mientras (es_digito(byte(texto, i)) && i < 4) { maq = maq * 10 + byte(texto, i) - '0'; i = i + 1; }
+  si (i == 0 || byte(texto, i) != 0 || maq < 1 || maq > 254) {
+    escribir("uso: cadena traer N, con N el numero de la otra maquina (1 a 254)\n");
+    devolver;
+  }
+  si (red_abrir(0) < 0) { escribir("cadena: esta maquina no esta en ninguna red\n"); devolver; }
+  si (salida("cadena.rem") < 0) { escribir("cadena: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
+  r = bajar(maq);
+  volcar();
+  cerrar(out);
+  si (r == 0 && mal) { escribir("cadena: no se pudo guardar (el disco esta lleno?)\n"); r = -1; }
+  si (r < 0) { borrar("cadena.rem"); devolver; }
+
+  // Lo que llega de afuera no se cree: se revisa entero antes de tocar lo propio.
+  nr = revisar("cadena.rem", 0);
+  si (nr < 0) {
+    rota("La cadena de esa maquina");
+    escribir("Me quedo con la mia.\n");
+    borrar("cadena.rem");
+    devolver;
+  }
+  nl = revisar("cadena.blq", 0);
+  si (nl == -2) { escribir("La cadena propia estaba rota.\n"); }
+  si (nl < 0) { nl = 0; }
+  escribir("La de la maquina ");
+  escribir_num(maq);
+  escribir(" tiene ");
+  escribir_num(nr);
+  escribir(" bloques y la propia ");
+  escribir_num(nl);
+  si (nr > nl && renombrar("cadena.rem", "cadena.blq") == 0) {
+    escribir(": es mas larga, la adopto.\n");
+    devolver;
+  }
+  borrar("cadena.rem");
+  si (nr > nl) { escribir(": pero no la pude guardar.\n"); devolver; }
+  escribir(": me quedo con la mia.\n");
+}
+
+func uso() {
+  escribir("uso: cadena agregar TEXTO   mina un bloque nuevo con ese texto\n");
+  escribir("     cadena ver             muestra los bloques\n");
+  escribir("     cadena revisar         comprueba que nadie haya tocado nada\n");
+  escribir("     cadena traer N         adopta la cadena de la maquina N si es mas larga\n");
+  escribir("Es para aprender: no hay firmas ni monedas.\n");
+}
+
+func principal(args) {
+  var i;
+  // El shell corta el renglon en 62 letras sin avisar.
+  si (largo(args) >= 55) {
+    escribir("cadena: la orden es muy larga y el shell la pudo haber cortado\n");
+    devolver;
+  }
+  si (igual(args, "ver")) { ver(1); devolver; }
+  si (igual(args, "revisar")) { ver(0); devolver; }
+  si (empieza(args, "agregar") || empieza(args, "traer")) {
+    i = 0;
+    mientras (byte(args, i) != ' ' && byte(args, i) != 0) { i = i + 1; }
+    mientras (byte(args, i) == ' ') { i = i + 1; }
+    si (byte(args, i) != 0) {
+      si (byte(args, 0) == 'a') { agregar(args + i); } sino { traer(args + i); }
+      devolver;
+    }
+  }
+  uso();
+}

@@ -1,0 +1,31 @@
+// resumen ARCHIVO: muestra el resumen H64 de un archivo, 16 digitos. Dos
+// archivos iguales dan el mismo; si cambia un solo bit, da otro.
+
+#usar h64
+
+func principal(args) {
+  var buf[64];
+  var fd;
+  var n;
+  var i;
+  si (byte(args, 0) == 0) {
+    escribir("uso: resumen ARCHIVO\n");
+    devolver;
+  }
+  fd = abrir(args, 0);
+  si (fd < 0) {
+    escribir("no existe ese archivo\n");
+    devolver;
+  }
+  h_ini();
+  mientras (1) {
+    n = leer(fd, buf, 256);
+    si (n <= 0) { romper; }
+    i = 0;
+    mientras (i < n) { h_byte(byte(buf, i)); i = i + 1; }
+  }
+  cerrar(fd);
+  h_fin();
+  h_mostrar(h_a, h_b);
+  escribir("\n");
+}

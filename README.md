@@ -23,6 +23,10 @@ Base de datos: `bd crear gente nombre edad`, `bd agregar gente Ana 31`, `bd ver 
 
 Red: en la página corre una segunda máquina con un servidor web. `navegador 2/` la visita; adentro, un número sigue un enlace, `atras` vuelve y `salir` termina. Para servir desde la tuya: `bg servidor` y `navegador 1/`.
 
+Cifrado: `cifra cerrar mate nota nota.cif` cifra un archivo con la clave `mate` y `cifra abrir mate nota.cif nota2` lo recupera. `resumen nota` muestra su resumen (hash).
+
+Cadena de bloques: `cadena agregar Ana le paso 5 a Luis`, `cadena ver`, `cadena revisar`. `cadena traer 2` baja la cadena de la otra máquina y la adopta si es más larga.
+
 Ventanas: `bg contador` y `bg reloj` abren cada uno una ventana; se arrastran por el título, un clic las trae al frente y la x las cierra.
 
 Pantalla gráfica: `dibujo` enciende la pantalla de 320 por 200 y deja pintar con el ratón (botón derecho para salir).
@@ -52,7 +56,8 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 | Protocolo de red | En parte | `src/net.js`, `os/kernel.asm` (`net_*`), `os/programs/servidor.pampa` | Placa de red y concentrador simulados, paquetes con puertos y suma de control en el kernel, y encima un protocolo propio de pedido y respuesta con acuses y repeticiones. Anda con un cable que pierde, repite y daña una de cada diez tramas (está probado con esa proporción; con un cable mucho peor una página puede quedar a medias y el navegador lo avisa). No es TCP/IP ni sale a Internet. Falta: conexiones, nombres de máquina, más de un puerto por proceso, control de congestión |
 | Servidor web | En parte | `os/programs/servidor.pampa` | `servidor`, escrito en Pampa: entrega los archivos del disco a otra máquina o a la misma. Falta: hablar HTTP, atender más de un pedido a la vez, elegir qué archivos se publican, páginas armadas por un programa |
 | Navegador | En parte | `os/programs/navegador.pampa` | `navegador`, escrito en Pampa: de texto, en la terminal. Pide una página, entiende títulos, párrafos, listas y enlaces, sigue enlaces por número y vuelve atrás. Falta: imágenes, estilos, formularios, guiones, páginas de más de 8000 bytes, mostrarlo en una ventana |
-| Cifrado y blockchain | Pendiente | | Van a ser educativos: no sirven para proteger secretos ni dinero reales |
+| Algoritmo de cifrado | En parte | `os/programs/cifra.pampa`, `os/lib/h64.pampa` | `cifra`, escrito en Pampa: un cifrador de bloques propio (16 vueltas, bloque de 64 bits, en modo contador), claves sacadas de una palabra con un resumen propio (H64, también en `resumen`) y un sello que descubre la clave equivocada o un archivo cambiado. Es para aprender: nadie lo analizó, el resumen es de 64 bits y la máquina no tiene azar de verdad. No sirve para proteger secretos reales. Falta: claves públicas, firmas, intercambio de claves |
+| Blockchain | En parte | `os/programs/cadena.pampa` | `cadena`, escrito en Pampa: bloques enganchados por su resumen, prueba de trabajo, revisión que descubre cualquier cambio, y `cadena traer N`, que baja la cadena de otra máquina por la red y la adopta si es válida y más larga. Es para aprender. Falta: firmas, transacciones y saldos, nodos que se avisan solos, dificultad que se ajusta; con una prueba de trabajo de menos de un segundo cualquiera puede rehacer la cadena entera |
 | Motor de videojuegos | Pendiente | | |
 | Hipervisor | Pendiente | | Varias máquinas P32 invitadas dentro de una anfitriona |
 
@@ -71,7 +76,7 @@ src/net.js       concentrador que une las placas de red de varias máquinas
 src/video.js     paleta de colores y paso de la pantalla de la máquina a la página
 src/build.js     ensambla el kernel, compila y ensambla los programas, y arma el disco
 os/kernel.asm    kernel
-os/lib/          números de llamadas al sistema, rutinas comunes de los programas y dibujos de las letras (font.txt)
+os/lib/          números de llamadas al sistema, rutinas comunes de los programas, dibujos de las letras (font.txt) y el resumen H64 que comparten varios programas en Pampa (h64.pampa)
 os/programs/     shell, utilidades y ejemplos, en ensamblador (.asm) y en Pampa (.pampa)
 os/paquetes/     lo que traen los paquetes que vienen en el disco
 os/sitio/        las páginas de ejemplo que entrega el servidor web
@@ -171,6 +176,32 @@ El navegador entiende un subconjunto de HTML: `title`, `h1` a `h3`, `p`, `br`, `
 
 El servidor entrega cualquier archivo del disco de su máquina: una página nueva se hace con `escribir` o con el editor. En la página web, la máquina 2 arranca sola con `bg servidor`, y su disco no se guarda.
 
+### El resumen, el cifrado y la cadena de bloques
+
+Las tres piezas son para ver cómo funcionan estas cosas por dentro. Ninguna sirve para proteger secretos ni dinero reales.
+
+**El resumen H64** (`os/lib/h64.pampa`, `resumen ARCHIVO`). De cualquier cantidad de bytes saca 64 bits, que se muestran como 16 dígitos. Es una esponja: un estado de cuatro palabras de 32 bits al que los bytes entran de a cuatro, y que después de cada tanda se revuelve con sumas, giros y XOR (el mismo tipo de mezcla que usa ChaCha). Al final entra el largo y se revuelve más. Las pruebas miden que cambiar un bit de la entrada cambia cerca de la mitad de los bits del resumen.
+
+**El cifrado** (`cifra cerrar CLAVE ARCHIVO SALIDA`, `cifra abrir CLAVE ARCHIVO SALIDA`):
+
+- De la clave salen, con H64 repetido 65 veces, 16 claves de vuelta y una clave para el sello.
+- El cifrador trabaja sobre bloques de 64 bits partidos en dos mitades, con 16 vueltas (una red de Feistel). En cada vuelta una mitad se mezcla con la clave de esa vuelta (suma, giro, multiplicación) y el resultado se combina con la otra.
+- El archivo no pasa por el cifrador: se cifra un contador que arranca en un número distinto para cada archivo, y lo que sale se combina con los datos con XOR (modo contador). Por eso el archivo cifrado mide lo mismo más 20 bytes, y cerrar y abrir hacen la misma cuenta.
+- Al final va un sello de 8 bytes: el resumen de la clave del sello, el número de arranque y el texto original. Al abrir, si el sello no coincide no se entrega nada: la salida se arma en `cifra.tmp` y solo toma su nombre cuando el sello dio bien.
+
+**La cadena de bloques** (`cadena agregar TEXTO`, `cadena ver`, `cadena revisar`, `cadena traer N`). La cadena es el archivo `cadena.blq`, un renglón por bloque, que se puede mirar con `cat`:
+
+```
+INDICE PREVIO TICS NONCE RESUMEN TEXTO
+```
+
+- `PREVIO` es el resumen del bloque anterior. `RESUMEN` es el H64 de `INDICE PREVIO TICS TEXTO`, un salto de renglón y los 4 bytes del `NONCE`.
+- Minar es probar un `NONCE` atrás de otro hasta que el resumen empiece con 10 bits en cero: en promedio 1024 intentos.
+- `cadena revisar` rehace todas las cuentas. Si alguien cambia una letra de un bloque, su resumen ya no corresponde; si además le rehace la prueba de trabajo, el bloque que sigue ya no engancha.
+- `cadena traer N` le pide `cadena.blq` a la máquina N (que tiene que estar corriendo `servidor`), la revisa entera sin creerle nada y la adopta solo si vale y tiene más bloques que la propia. Es la regla de la cadena más larga, a mano y entre dos.
+
+Varios programas en Pampa comparten el resumen: un renglón `#usar h64` trae `os/lib/h64.pampa` al armar el sistema. Es cosa del armado, no del lenguaje: el cuadro para programar de la página no lo conoce.
+
 ### El lenguaje Pampa
 
 ```
@@ -216,6 +247,12 @@ func principal(args) {
 - El servidor atiende un pedido por vez: mientras tanto los otros navegadores esperan y vuelven a pedir. Entrega todos los archivos del disco, también los programas, y no hay forma de limitarlo. Manda de a un bloque por acuse, así que una página de 8000 bytes son 41 idas y vueltas.
 - El navegador muestra páginas de hasta 8000 bytes y hasta 20 enlaces por página, con direcciones de hasta 43 letras. No tiene imágenes, estilos, formularios ni guiones, y corre en la terminal, no en una ventana. Nada va cifrado.
 - La máquina 2 de la página no tiene teclado ni pantalla gráfica: solo se ve su consola, y se le puede pedir lo que haya en su disco de arranque.
+- El resumen H64 tiene 64 bits: dos entradas distintas con el mismo resumen se encuentran probando unos miles de millones, algo que una computadora común hace en horas. Nadie lo analizó, y el cifrador tampoco.
+- `cifra` no tiene de dónde sacar azar: el número de arranque sale de la clave, del texto y de los tics. El mismo archivo con la misma clave, cifrado en el mismo tic después de arrancar, da exactamente lo mismo. La clave es una palabra de hasta 24 letras sin espacios y queda a la vista en la terminal. Probar una clave cuesta poco (65 resúmenes), así que una clave corta se adivina.
+- `cifra` lee el archivo dos veces y no avisa si la salida ya existía: la reemplaza.
+- La cadena no tiene firmas: cualquiera con acceso al disco puede agregar bloques o rehacer la cadena entera con sus pruebas de trabajo en segundos, y `cadena revisar` la va a dar por buena. Lo que descubre son los cambios que no rehacen todo lo que sigue.
+- `cadena traer` cambia la cadena propia por la ajena entera si es más larga, aunque no compartan ni el primer bloque: los bloques propios que no estén en la otra se pierden. Nadie avisa a nadie: hay que pedirla a mano, y la otra máquina tiene que estar sirviendo.
+- Un bloque lleva un texto de hasta 46 letras desde la terminal. Agregar un bloque copia la cadena entera, como todo cambio de archivo en PFS.
 - Si se cierra la página mientras un programa está escribiendo un archivo, ese archivo puede quedar incompleto.
 - Dos pestañas abiertas a la vez comparten el mismo disco guardado: queda lo de la última que guardó.
 - El emulador rinde entre 14 y 16 millones de instrucciones por segundo (medido en Node y en el navegador). Pintar la pantalla entera con un rectángulo lleva menos de medio millón de instrucciones.
