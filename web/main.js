@@ -1,8 +1,8 @@
 // Interfaz web: ensambla el sistema, crea la máquina y conecta la terminal.
 
-import { buildSystem, compileProgram, installPrograms, makeDisk, SOURCES } from '../src/build.js';
+import { buildSystem, compileProgram, installPrograms, makeDisk, SOURCES, withLibs } from '../src/build.js';
 import { CPU } from '../src/cpu.js';
-import { STATUS, VIDEO } from '../src/isa.js';
+import { PAD, STATUS, VIDEO } from '../src/isa.js';
 import { Hub } from '../src/net.js';
 import * as pfs from '../src/pfs.js';
 import { toImage } from '../src/video.js';
@@ -40,8 +40,11 @@ function render() {
 
 // --- Máquina --------------------------------------------------------------
 
-const cpu = new CPU({ onConsole: putChar });
+// La maquina 1 lleva el reloj de verdad: un juego anda a la misma velocidad
+// en cualquier computadora.
+const cpu = new CPU({ onConsole: putChar, clock: () => Math.floor(performance.now()) });
 let system = null;
+let readSource = null; // lee un fuente del sistema (para las partes de #usar)
 let paused = false;
 
 // --- Red --------------------------------------------------------------------
@@ -197,6 +200,7 @@ async function start() {
   // Pide todos los fuentes a la vez en lugar de uno atrás de otro.
   const cache = new Map(SOURCES.map((path) => [path, fetchText(path)]));
   const read = (path) => cache.get(path) ?? fetchText(path);
+  readSource = read;
   const t0 = performance.now();
   system = await buildSystem(read);
   const ms = performance.now() - t0;
@@ -245,6 +249,7 @@ function frame(now) {
     renderPanel();
   }
   saveIfNeeded(now, false);
+  showPad();
   renderDisplay();
   render();
   tick2();
@@ -373,6 +378,7 @@ function keyboardOwner() {
 screen.addEventListener('click', (e) => {
   // Un clic en la terminal le devuelve el teclado: el kernel solo ve los
   // clics de la pantalla gráfica, así que se le avisa con Esc.
+  if (padBox.contains(e.target)) return; // los botones del mando no piden el teclado
   if (e.target !== display && keyboardOwner()) cpu.pushKey(27);
   if (!String(getSelection())) keys.focus({ preventScroll: true });
 });
@@ -386,6 +392,51 @@ keys.addEventListener('keydown', (e) => {
   else return;
   e.preventDefault();
 });
+
+// --- Mando ------------------------------------------------------------------
+//
+// Para los juegos el teclado es un mando: lo que importa es que boton esta
+// apretado en cada momento, no que tecla se escribio. Las teclas igual siguen
+// su camino de siempre; el kernel las descarta mientras un juego tiene el mando.
+
+const PAD_KEYS = {
+  ArrowLeft: PAD.LEFT, ArrowRight: PAD.RIGHT, ArrowUp: PAD.UP, ArrowDown: PAD.DOWN,
+  a: PAD.LEFT, d: PAD.RIGHT, w: PAD.UP, s: PAD.DOWN,
+  ' ': PAD.A, x: PAD.B, Enter: PAD.START, Escape: PAD.QUIT,
+};
+const padKey = (e) => PAD_KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key] ?? 0;
+let padKeys = 0;  // lo apretado en el teclado
+let padTouch = 0; // y en los botones de la pantalla
+function padSet(keysMask, touchMask) {
+  padKeys = keysMask;
+  padTouch = touchMask;
+  cpu.setPad(keysMask | touchMask);
+}
+keys.addEventListener('keydown', (e) => { if (!e.ctrlKey && !e.altKey && !e.metaKey) padSet(padKeys | padKey(e), padTouch); });
+keys.addEventListener('keyup', (e) => padSet(padKeys & ~padKey(e), padTouch));
+// Si la pagina pierde el teclado no llega el aviso de que soltaron la tecla.
+keys.addEventListener('blur', () => padSet(0, padTouch));
+addEventListener('pagehide', () => padSet(0, 0));
+document.addEventListener('visibilitychange', () => { if (document.hidden) padSet(0, 0); });
+
+// Los botones en pantalla, para jugar sin teclado. Se ven solo mientras un
+// programa tiene el mando.
+const padBox = $('pad');
+for (const btn of padBox.querySelectorAll('button')) {
+  const bit = Number(btn.dataset.b);
+  const up = () => padSet(padKeys, padTouch & ~bit);
+  btn.addEventListener('pointerdown', (e) => { e.preventDefault(); padSet(padKeys, padTouch | bit); });
+  btn.addEventListener('mousedown', (e) => e.preventDefault()); // que no le saque el teclado a la terminal
+  btn.addEventListener('pointerup', up);
+  btn.addEventListener('pointercancel', up);
+  btn.addEventListener('pointerleave', up);
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+function showPad() {
+  const playing = Boolean(system) && cpu.dv.getInt32(system.symbols.pad_owner, true) !== 0;
+  if (padBox.hidden === playing) padBox.hidden = !playing;
+  if (!playing && padTouch) padSet(padKeys, 0);
+}
 
 keys.addEventListener('input', () => {
   for (const ch of keys.value) {
@@ -547,7 +598,7 @@ $('btn-load').addEventListener('click', () => {
 
 let compileArmed = 0;
 
-$('btn-compile').addEventListener('click', () => {
+$('btn-compile').addEventListener('click', async () => {
   if (!system) return;
   const name = codeName.value.trim();
   storage((s) => { s.setItem(SOURCE_KEY, codeSrc.value); s.setItem(`${SOURCE_KEY}-nombre`, name); });
@@ -561,7 +612,7 @@ $('btn-compile').addEventListener('click', () => {
   }
   let bytes;
   try {
-    bytes = compileProgram(name, codeSrc.value);
+    bytes = compileProgram(name, await withLibs(codeSrc.value, readSource));
   } catch (e) {
     codeStatus(`No compila. ${e.message}`, true);
     return;
@@ -628,7 +679,7 @@ const ROADMAP = [
   ['partial', 'Navegador (de texto, con enlaces; sin imágenes, estilos ni formularios)'],
   ['partial', 'Algoritmo de cifrado (propio, con resumen y sello; para aprender, no protege secretos reales)'],
   ['partial', 'Blockchain (bloques enganchados, prueba de trabajo y copia entre máquinas; sin firmas ni monedas)'],
-  ['pending', 'Motor de videojuegos'],
+  ['partial', 'Motor de videojuegos'],
   ['pending', 'Hipervisor'],
 ];
 const TAGS = { done: 'hecho', partial: 'en parte', pending: 'pendiente' };

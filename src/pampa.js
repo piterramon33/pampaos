@@ -66,6 +66,10 @@ const SYSCALLS = {
   red_enviar: [32, 3],
   red_recibir: [33, 3],
   red_origen: [34, 0],
+  mando: [36, 1],
+  milis: [37, 0],
+  dormir: [38, 1],
+  presentar: [39, 1],
 };
 // Las que le pasan al sistema un puntero a la lista de sus datos, que se arma
 // en la pila: [número de llamada, cantidad de datos].
@@ -76,6 +80,7 @@ const LISTED = {
   vrect: [25, 6],
   vtexto: [26, 5],
   boton: [27, 7],
+  sprite: [35, 6],
 };
 // Las que se resuelven con código propio en lugar de una llamada al sistema.
 const SPECIAL = { escribir_num: 1, byte: 2, ponerbyte: 3, punto: 6, ...LISTED };

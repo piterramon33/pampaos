@@ -17,11 +17,11 @@ export const PROGRAMS = [
 ];
 
 // Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
-export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador', 'resumen', 'cifra', 'cadena'];
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador', 'resumen', 'cifra', 'cadena', 'tero'];
 
 // Partes en Pampa que comparten varios programas (os/lib/NOMBRE.pampa). Un
 // programa las trae con un renglon "#usar NOMBRE".
-export const PAMPA_LIBS = ['h64'];
+export const PAMPA_LIBS = ['h64', 'motor'];
 
 // El sitio de ejemplo que viene en el disco (os/sitio/): lo entrega `servidor`.
 export const SITE = ['index.htm', 'red.htm', 'pampa.htm'];
@@ -64,13 +64,18 @@ async function expand(path, read, stack = []) {
 
 // Reemplaza cada renglon "#usar NOMBRE" por el texto de os/lib/NOMBRE.pampa.
 // Es cosa del armado del sistema, no del lenguaje: el compilador no lo conoce.
-async function withLibs(source, read) {
+// El texto de la parte va al final (al lenguaje no le importa el orden), asi
+// los renglones del programa conservan su numero en los mensajes de error.
+export async function withLibs(source, read) {
   const out = [];
+  const libs = [];
   for (const line of source.split(/\r?\n/)) {
-    const m = /^#usar ([a-z0-9_]+)\s*$/.exec(line);
-    if (m && !PAMPA_LIBS.includes(m[1])) throw new Error(`no existe la parte "${m[1]}"`);
-    out.push(m ? (await read(`os/lib/${m[1]}.pampa`)).replace(/\r\n/g, '\n') : line);
+    const m = /^\s*#usar ([a-z0-9_]+)\s*$/.exec(line);
+    if (m && !PAMPA_LIBS.includes(m[1])) throw new Error(`no existe la parte "${m[1]}" (hay: ${PAMPA_LIBS.join(', ')})`);
+    if (m && !libs.includes(m[1])) libs.push(m[1]);
+    out.push(m ? '' : line);
   }
+  for (const name of libs) out.push((await read(`os/lib/${name}.pampa`)).replace(/\r\n/g, '\n'));
   return out.join('\n');
 }
 

@@ -1,0 +1,312 @@
+// motor: el motor de juegos de PampaOS. Un programa lo trae con "#usar motor".
+//
+// La pantalla es un mapa de 20 por 12 baldosas de 16 puntos, y abajo queda
+// una franja de 8 puntos para el marcador. Encima del mapa se mueven hasta
+// 16 personajes de 16 por 16.
+//
+// Un dibujo son 64 letras, 8 filas de 8: '.' deja ver lo de atras, '0' es
+// negro y '1' a '9', 'a' a 'f' son los colores basicos. Cada punto del dibujo
+// se ve de 2 por 2 en la pantalla.
+//
+//   m_iniciar(ms)                 enciende la pantalla; ms por cuadro (33 = 30 por segundo)
+//   m_dibujo(destino, letras)     arma un dibujo en un arreglo de 16 numeros
+//   m_baldosa(n, letras, fondo, dura)   define la baldosa n (0 a 7)
+//   m_poner(col, fila, n)         cambia una baldosa del mapa;  m_que(col, fila) la lee
+//   m_crear(dibujo, x, y)         agrega un personaje y devuelve su numero
+//   p_x[n], p_y[n], p_vx[n], p_vy[n], p_dib[n], p_ve[n]   sus datos, para leer y cambiar
+//   m_mover(n)                    lo mueve segun su velocidad, sin atravesar baldosas duras;
+//                                 devuelve 1 si choco de costado, 2 si choco en vertical, 3 las dos
+//   m_tocan(a, b)                 1 si dos personajes se tocan
+//   m_quitar(n)                   lo saca
+//   m_cuadro()                    dibuja lo que cambio, lo muestra, espera lo que falte para
+//                                 el cuadro siguiente y lee el mando; devuelve 0 si apretaron Esc
+//   m_apretado(b), m_recien(b)    botones: 1 izquierda, 2 derecha, 4 arriba, 8 abajo,
+//                                 16 A (espacio), 32 B, 64 Enter, 128 Esc
+//   m_azar(n)                     un numero al azar de 0 a n - 1
+//   m_num(x, y, color, n)         escribe un numero (para el marcador)
+//   m_repintar()                  vuelve a pintar todo el mapa en el proximo cuadro
+//   m_terminar()                  devuelve la pantalla y el mando
+//
+// Para que no parpadee, la placa de video retiene cada cuadro: lo que se
+// dibuja no se ve hasta el m_cuadro siguiente. Y en cada cuadro solo se
+// repintan las baldosas que estaban debajo de un personaje que se movio.
+
+var m_ms;
+var m_prox;         // el milisegundo en que toca el proximo cuadro
+var m_botones;      // el mando en este cuadro
+var m_antes;        // y en el anterior
+var m_semilla;
+var m_cuadros;      // cuadros mostrados
+
+var m_mapa[60];     // 240 baldosas, un byte cada una
+var m_bald[128];    // los dibujos de las 8 baldosas, 64 bytes cada uno
+var m_dura[8];      // cuales frenan
+var m_marca[60];    // baldosas que hay que repintar, un byte cada una
+var m_lista[64];    // y cuales son
+var m_nlista;
+var m_todo;         // hay que repintar el mapa entero
+var m_txt[4];
+
+var p_usa[16];
+var p_x[16];
+var p_y[16];
+var p_vx[16];
+var p_vy[16];
+var p_dib[16];
+var p_ve[16];       // 0 lo esconde sin sacarlo
+var p_pint[16];     // esta dibujado en la pantalla...
+var p_ox[16];       // ...en este lugar
+var p_oy[16];
+var p_od[16];       // ...y con este dibujo
+
+func m_color(c) {
+  si (c == '0') { devolver 16; }
+  si (c >= '1' && c <= '9') { devolver c - '0'; }
+  si (c >= 'a' && c <= 'f') { devolver c - 'a' + 10; }
+  devolver 0;
+}
+
+func m_dibujo(destino, letras) {
+  var i = 0;
+  var sigue = 1;
+  mientras (i < 64) {
+    si (sigue && byte(letras, i) == 0) { sigue = 0; }
+    si (sigue) { ponerbyte(destino, i, m_color(byte(letras, i))); } sino { ponerbyte(destino, i, 0); }
+    i = i + 1;
+  }
+}
+
+// Una baldosa no tiene huecos: donde el dibujo dice '.' va el color de fondo.
+func m_baldosa(n, letras, fondo, dura) {
+  var i = 0;
+  var p;
+  si (n < 0 || n > 7) { devolver; }
+  si ((fondo & 255) == 0) { fondo = 16; }
+  p = m_bald + n * 64;
+  m_dibujo(p, letras);
+  mientras (i < 64) {
+    si (byte(p, i) == 0) { ponerbyte(p, i, fondo); }
+    i = i + 1;
+  }
+  m_dura[n] = dura;
+}
+
+func m_ensuciar(col, fila) {
+  var i;
+  si (col < 0 || col > 19 || fila < 0 || fila > 11) { devolver; }
+  i = fila * 20 + col;
+  si (byte(m_marca, i)) { devolver; }
+  ponerbyte(m_marca, i, 1);
+  si (m_nlista < 64) {
+    m_lista[m_nlista] = i;
+    m_nlista = m_nlista + 1;
+  } sino {
+    m_todo = 1;
+  }
+}
+
+func m_poner(col, fila, n) {
+  si (col < 0 || col > 19 || fila < 0 || fila > 11) { devolver; }
+  ponerbyte(m_mapa, fila * 20 + col, n & 7);
+  m_ensuciar(col, fila);
+}
+
+func m_que(col, fila) {
+  si (col < 0 || col > 19 || fila < 0 || fila > 11) { devolver -1; }
+  devolver byte(m_mapa, fila * 20 + col);
+}
+
+func m_repintar() {
+  m_todo = 1;
+}
+
+// 1 si en ese punto de la pantalla hay algo que frena. Afuera del mapa, siempre
+// (y abajo un poco antes, para que ningun dibujo pise la franja del marcador).
+func m_frena(x, y) {
+  si (x < 0 || y < 0 || x > 319 || y > 189) { devolver 1; }
+  devolver m_dura[byte(m_mapa, (y / 16) * 20 + x / 16) & 7];
+}
+
+// 1 si un personaje entra con su esquina en (x, y). Su cuerpo es un poco mas
+// chico que el dibujo (12 de los 16 puntos), para que pase justo por un pasillo.
+func m_entra(x, y) {
+  si (m_frena(x + 2, y + 2)) { devolver 0; }
+  si (m_frena(x + 13, y + 2)) { devolver 0; }
+  si (m_frena(x + 2, y + 13)) { devolver 0; }
+  si (m_frena(x + 13, y + 13)) { devolver 0; }
+  devolver 1;
+}
+
+func m_crear(dibujo, x, y) {
+  var i = 0;
+  mientras (i < 16) {
+    si (!p_usa[i]) {
+      p_usa[i] = 1;
+      p_x[i] = x;
+      p_y[i] = y;
+      p_vx[i] = 0;
+      p_vy[i] = 0;
+      p_dib[i] = dibujo;
+      p_ve[i] = 1;
+      devolver i;
+    }
+    i = i + 1;
+  }
+  devolver -1;
+}
+
+// Marca para repintar las baldosas que hay debajo de un dibujo puesto en (x, y).
+func m_debajo(x, y) {
+  var c = x / 16;
+  var f = y / 16;
+  si (x < 0) { c = -1; }
+  si (y < 0) { f = -1; }
+  m_ensuciar(c, f);
+  m_ensuciar(c + 1, f);
+  m_ensuciar(c, f + 1);
+  m_ensuciar(c + 1, f + 1);
+}
+
+func m_borrar(n) {
+  si (p_pint[n]) {
+    m_debajo(p_ox[n], p_oy[n]);
+    p_pint[n] = 0;
+  }
+}
+
+func m_quitar(n) {
+  si (n < 0 || n > 15) { devolver; }
+  p_usa[n] = 0;
+  m_borrar(n);
+}
+
+func m_mover(n) {
+  var r = 0;
+  si (p_vx[n] != 0) {
+    si (m_entra(p_x[n] + p_vx[n], p_y[n])) { p_x[n] = p_x[n] + p_vx[n]; } sino { r = 1; }
+  }
+  si (p_vy[n] != 0) {
+    si (m_entra(p_x[n], p_y[n] + p_vy[n])) { p_y[n] = p_y[n] + p_vy[n]; } sino { r = r | 2; }
+  }
+  devolver r;
+}
+
+func m_tocan(a, b) {
+  var dx = p_x[a] - p_x[b];
+  var dy = p_y[a] - p_y[b];
+  si (!p_usa[a] || !p_usa[b]) { devolver 0; }
+  devolver dx > -12 && dx < 12 && dy > -12 && dy < 12;
+}
+
+func m_apretado(boton) {
+  devolver (m_botones & boton) != 0;
+}
+
+// Apretado en este cuadro y suelto en el anterior.
+func m_recien(boton) {
+  devolver (m_botones & boton) != 0 && (m_antes & boton) == 0;
+}
+
+func m_azar(n) {
+  m_semilla = m_semilla ^ (m_semilla << 13);
+  m_semilla = m_semilla ^ ((m_semilla >> 17) & 0x7fff);
+  m_semilla = m_semilla ^ (m_semilla << 5);
+  si (n < 1) { devolver 0; }
+  devolver ((m_semilla >> 4) & 0xffffff) % n;
+}
+
+// Escribe n (de 0 a 99999) sobre fondo negro.
+func m_num(x, y, color, n) {
+  var d = 10000;
+  var i = 0;
+  si (n < 0) { n = 0; }
+  si (n > 99999) { n = 99999; }
+  mientras (d > 0) {
+    si (n / d > 0 || i > 0 || d == 1) {
+      ponerbyte(m_txt, i, '0' + (n / d) % 10);
+      i = i + 1;
+    }
+    d = d / 10;
+  }
+  ponerbyte(m_txt, i, 0);
+  rect(x, y, 30, 8, 16);
+  texto(x, y, color, m_txt);
+}
+
+func m_pintar_baldosa(i) {
+  sprite((i % 20) * 16, (i / 20) * 16, 8, 8, m_bald + (byte(m_mapa, i) & 7) * 64, 2);
+  ponerbyte(m_marca, i, 0);
+}
+
+func m_cuadro() {
+  var i = 0;
+  var ahora;
+  var falta;
+  // 1. Los que se movieron o se escondieron dejan sucio el lugar donde estaban.
+  mientras (i < 16) {
+    si (p_pint[i] && (p_ox[i] != p_x[i] || p_oy[i] != p_y[i] || p_od[i] != p_dib[i] || !p_ve[i])) { m_borrar(i); }
+    i = i + 1;
+  }
+  // 2. Se repintan las baldosas sucias (primero todas, antes que cualquier personaje).
+  si (m_todo) {
+    i = 0;
+    mientras (i < 240) { m_pintar_baldosa(i); i = i + 1; }
+  } sino {
+    i = 0;
+    mientras (i < m_nlista) { m_pintar_baldosa(m_lista[i]); i = i + 1; }
+  }
+  m_nlista = 0;
+  m_todo = 0;
+  // 3. Los personajes, encima.
+  i = 0;
+  mientras (i < 16) {
+    si (p_usa[i] && p_ve[i]) {
+      sprite(p_x[i], p_y[i], 8, 8, p_dib[i], 2);
+      p_ox[i] = p_x[i];
+      p_oy[i] = p_y[i];
+      p_od[i] = p_dib[i];
+      p_pint[i] = 1;
+    }
+    i = i + 1;
+  }
+  // 4. Se muestra el cuadro y se espera lo que falte. Si el juego viene
+  //    atrasado, o el reloj salto (la pagina estuvo en pausa), no intenta
+  //    recuperar: sigue desde ahora.
+  presentar(1);
+  ahora = milis();
+  falta = m_prox - ahora;
+  si (falta > 0 && falta <= m_ms) { dormir(falta); } sino { m_prox = ahora; }
+  m_prox = m_prox + m_ms;
+  m_cuadros = m_cuadros + 1;
+  m_antes = m_botones;
+  m_botones = mando(1);
+  devolver (m_botones & 128) == 0;
+}
+
+// Devuelve 0, o -1 si otro programa tiene la pantalla o el mando.
+func m_iniciar(ms) {
+  var i = 0;
+  si (pantalla(1) < 0) { devolver -1; }
+  si (mando(1) < 0) { pantalla(0); devolver -1; }
+  si (ms < 10) { ms = 10; }
+  si (ms > 1000) { ms = 1000; }
+  m_ms = ms;
+  mientras (i < 16) { p_usa[i] = 0; p_pint[i] = 0; i = i + 1; }
+  i = 0;
+  mientras (i < 60) { m_mapa[i] = 0; m_marca[i] = 0; i = i + 1; }
+  m_nlista = 0;
+  m_todo = 1;
+  m_cuadros = 0;
+  m_botones = 0;
+  m_antes = 0;
+  m_semilla = (milis() + 1) * 0x9e3779b1;
+  si (m_semilla == 0) { m_semilla = 1; }
+  m_prox = milis() + m_ms;
+  devolver 0;
+}
+
+func m_terminar() {
+  presentar(0);
+  mando(0);
+  pantalla(0);
+}

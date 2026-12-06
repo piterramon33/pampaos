@@ -1,6 +1,6 @@
 // Emulador del procesador P32 (ver isa.js para el conjunto de instrucciones).
 
-import { CAUSE, CR, MMIO, NET, SECTOR_SIZE, SP, STATUS, VIDEO } from './isa.js';
+import { CAUSE, CR, CYCLES_PER_MS, MMIO, NET, SECTOR_SIZE, SP, STATUS, VIDEO } from './isa.js';
 
 const FLAGS = STATUS.Z | STATUS.LT | STATUS.LTU;
 const PEND_TIMER = 1;
@@ -16,7 +16,10 @@ class Fault {
 }
 
 export class CPU {
-  constructor({ memSize = 4 << 20, onConsole = () => {} } = {}) {
+  // clock() da los milisegundos desde el arranque. Sin él, el tiempo sale de
+  // los ciclos ejecutados: igual en cada corrida, como hace falta en las pruebas.
+  constructor({ memSize = 4 << 20, onConsole = () => {}, clock = null } = {}) {
+    this.clock = clock ?? (() => Math.floor(this.cycles / CYCLES_PER_MS));
     this.memSize = memSize;
     this.buffer = new ArrayBuffer(memSize);
     this.m8 = new Uint8Array(this.buffer);
@@ -30,6 +33,8 @@ export class CPU {
     this.mouseX = 0;             // el ratón es del anfitrión: no cambia con reset()
     this.mouseY = 0;
     this.mouseButtons = 0;
+    this.pad = 0;                // botones del mando apretados: también del anfitrión
+    this.latched = new Uint8Array(VIDEO.WIDTH * VIDEO.HEIGHT); // el cuadro retenido
     this.netAddr = 0;            // la red también es del anfitrión
     this.netRx = [];             // tramas recibidas que el kernel todavía no leyó
     this.netTxAddr = 0;
@@ -63,7 +68,12 @@ export class CPU {
     const size = VIDEO.WIDTH * VIDEO.HEIGHT;
     const addr = this.videoAddr >>> 0;
     if (this.videoMode !== 1 || addr + size > this.memSize) return null;
-    return this.m8.subarray(addr, addr + size);
+    return this.videoSync ? this.latched : this.m8.subarray(addr, addr + size);
+  }
+
+  // Botones del mando que están apretados (bits de PAD).
+  setPad(mask) {
+    this.pad = mask & 0xff;
   }
 
   // Posición del ratón sobre la pantalla y botones apretados.
@@ -85,6 +95,7 @@ export class CPU {
     this.panic = null;
     this.cycles = 0;
     this.instructions = 0;
+    this.frames = 0;       // cuadros que el programa mando mostrar
     this.timerPeriod = 0;
     this.nextTimer = 0;
     this.keys = [];
@@ -93,6 +104,7 @@ export class CPU {
     this.diskStatus = 0;
     this.videoMode = 0;
     this.videoAddr = 0;
+    this.videoSync = false;
   }
 
   // Ejecuta un comando de disco. Nunca lanza: un pedido inválido deja
@@ -215,6 +227,7 @@ export class CPU {
       case MMIO.KBD_DATA: return this.keys.length ? this.keys.shift() : -1;
       case MMIO.KBD_PEEK: return this.keys.length ? this.keys[0] : -1;
       case MMIO.TIMER: return this.timerPeriod;
+      case MMIO.CLOCK: return this.clock() | 0;
       case MMIO.DISK_STATUS: return this.diskStatus;
       case MMIO.DISK_SIZE: return this.disk ? Math.floor(this.disk.length / SECTOR_SIZE) : 0;
       case MMIO.VIDEO_MODE: return this.videoMode;
@@ -222,6 +235,8 @@ export class CPU {
       case MMIO.MOUSE_X: return this.mouseX;
       case MMIO.MOUSE_Y: return this.mouseY;
       case MMIO.MOUSE_BTN: return this.mouseButtons;
+      case MMIO.PAD: return this.pad;
+      case MMIO.VIDEO_SYNC: return this.videoSync ? 1 : 0;
       case MMIO.NET_ADDR: return this.netAddr;
       case MMIO.NET_RX_LEN: return this.netRx.length ? this.netRx[0].length : 0;
       default: return 0;
@@ -242,6 +257,13 @@ export class CPU {
       case MMIO.DISK_CMD: this._diskCommand(value); break;
       case MMIO.VIDEO_MODE: this.videoMode = value === 1 ? 1 : 0; break;
       case MMIO.VIDEO_ADDR: this.videoAddr = value; break;
+      case MMIO.VIDEO_SYNC: {
+        const addr = this.videoAddr >>> 0;
+        this.videoSync = value === 1 && addr + this.latched.length <= this.memSize;
+        if (this.videoSync) this.frames++;
+        if (this.videoSync) this.latched.set(this.m8.subarray(addr, addr + this.latched.length));
+        break;
+      }
       case MMIO.NET_TX_ADDR: this.netTxAddr = value >>> 0; break;
       case MMIO.NET_TX_LEN: {
         const len = value >>> 0;

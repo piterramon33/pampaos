@@ -31,6 +31,8 @@ Ventanas: `bg contador` y `bg reloj` abren cada uno una ventana; se arrastran po
 
 Pantalla gráfica: `dibujo` enciende la pantalla de 320 por 200 y deja pintar con el ratón (botón derecho para salir).
 
+Juegos: `tero` es un juego hecho con el motor de PampaOS. Flechas o WASD mueven, espacio vuela, Esc sale. `tero dificil` empieza con seis zorros.
+
 Como es un sitio estático, se puede publicar tal cual en cualquier hosting (GitHub Pages, Hostinger, etc.).
 
 ## Qué hay hoy
@@ -39,11 +41,11 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 |---|---|---|---|
 | Emulador de CPU | Hecho | `src/cpu.js`, `src/isa.js` | 32 bits, 16 registros, 42 instrucciones, modo kernel y usuario, interrupciones, protección de memoria por base y límite |
 | Ensamblador | Hecho | `src/asm.js` | Dos pasadas, etiquetas, expresiones, directivas de datos, errores con número de línea |
-| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 35 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
+| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 40 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
 | Planificador de procesos | Hecho | `os/kernel.asm` (`schedule`) | Round-robin con desalojo por temporizador, proceso idle, bloqueo por teclado y por espera |
 | Asignador de memoria | Hecho | `os/kernel.asm` (`kmalloc`, `kfree`) | First-fit con lista de libres ordenada y fusión de bloques contiguos |
 | Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas con argumentos en primer y segundo plano. Falta: tuberías, redirección, variables, guiones |
-| Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado, temporizador, disco de 1 MB, pantalla de 320x200 con 256 colores , ratón y placa de red. Falta: sonido |
+| Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado, temporizador, disco de 1 MB, pantalla de 320x200 con 256 colores, ratón, placa de red, reloj en milisegundos, mando de juegos y cuadro retenido (lo dibujado no se ve hasta que el programa lo presenta). Falta: sonido |
 | Sistema de archivos | En parte | `os/kernel.asm`, `src/pfs.js` | PFS: archivos con nombre en un disco persistente; abrir, leer, escribir, borrar, listar. Falta: carpetas, agregar al final de un archivo, permisos, fechas |
 | Lenguaje y compilador | En parte | `src/pampa.js` | Pampa: enteros, variables, arreglos, funciones con recursión, `si`/`mientras`, textos y llamadas al sistema. Genera código P32. El compilador corre en el navegador o en Node, no dentro de PampaOS. Falta: estructuras, tipos, varios archivos, optimización |
 | Gestor de ventanas | En parte | `os/kernel.asm` (`wm_*`) | Hasta 6 ventanas con marco y título, cada una con su propia superficie. Se arrastran, un clic las trae al frente y se cierran con su botón. Una ventana puede pedir el teclado. Falta: cambiar de tamaño, minimizar, puntero propio |
@@ -58,7 +60,7 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 | Navegador | En parte | `os/programs/navegador.pampa` | `navegador`, escrito en Pampa: de texto, en la terminal. Pide una página, entiende títulos, párrafos, listas y enlaces, sigue enlaces por número y vuelve atrás. Falta: imágenes, estilos, formularios, guiones, páginas de más de 8000 bytes, mostrarlo en una ventana |
 | Algoritmo de cifrado | En parte | `os/programs/cifra.pampa`, `os/lib/h64.pampa` | `cifra`, escrito en Pampa: un cifrador de bloques propio (16 vueltas, bloque de 64 bits, en modo contador), claves sacadas de una palabra con un resumen propio (H64, también en `resumen`) y un sello que descubre la clave equivocada o un archivo cambiado. Es para aprender: nadie lo analizó, el resumen es de 64 bits y la máquina no tiene azar de verdad. No sirve para proteger secretos reales. Falta: claves públicas, firmas, intercambio de claves |
 | Blockchain | En parte | `os/programs/cadena.pampa` | `cadena`, escrito en Pampa: bloques enganchados por su resumen, prueba de trabajo, revisión que descubre cualquier cambio, y `cadena traer N`, que baja la cadena de otra máquina por la red y la adopta si es válida y más larga. Es para aprender. Falta: firmas, transacciones y saldos, nodos que se avisan solos, dificultad que se ajusta; con una prueba de trabajo de menos de un segundo cualquiera puede rehacer la cadena entera |
-| Motor de videojuegos | Pendiente | | |
+| Motor de videojuegos | En parte | `os/lib/motor.pampa`, `os/programs/tero.pampa` | Un motor en Pampa (`#usar motor`): mapa de 20x12 baldosas, hasta 16 personajes de 16x16 con velocidad, choques contra baldosas y entre personajes, repintado solo de lo que cambió, ritmo fijo de cuadros con el reloj, mando y azar. Se apoya en cinco llamadas nuevas del kernel (`sprite`, `mando`, `milis`, `dormir`, `presentar`). Trae un juego de muestra, `tero`. Falta: sonido, mapas más grandes que la pantalla (desplazamiento), animación por cuadros, personajes de otros tamaños, física (gravedad, saltos) |
 | Hipervisor | Pendiente | | Varias máquinas P32 invitadas dentro de una anfitriona |
 
 Una pieza figura como hecha solo si funciona de verdad y tiene pruebas en `test/`.
@@ -200,7 +202,20 @@ INDICE PREVIO TICS NONCE RESUMEN TEXTO
 - `cadena revisar` rehace todas las cuentas. Si alguien cambia una letra de un bloque, su resumen ya no corresponde; si además le rehace la prueba de trabajo, el bloque que sigue ya no engancha.
 - `cadena traer N` le pide `cadena.blq` a la máquina N (que tiene que estar corriendo `servidor`), la revisa entera sin creerle nada y la adopta solo si vale y tiene más bloques que la propia. Es la regla de la cadena más larga, a mano y entre dos.
 
-Varios programas en Pampa comparten el resumen: un renglón `#usar h64` trae `os/lib/h64.pampa` al armar el sistema. Es cosa del armado, no del lenguaje: el cuadro para programar de la página no lo conoce.
+Varios programas en Pampa comparten el resumen: un renglón `#usar h64` trae `os/lib/h64.pampa` al armar el sistema. Es cosa del armado, no del lenguaje: el compilador no lo conoce, pero el cuadro para programar de la página también lo entiende (con `h64` y con `motor`).
+
+### El motor de juegos
+
+Un juego necesita cuatro cosas que el sistema no tenía, y cada una es una pieza chica en la máquina y una llamada en el kernel:
+
+- **Dibujos** (`sprite`). El kernel copia a la pantalla un dibujo de hasta 32 por 32 puntos, agrandado de 1 a 4 veces, salteando los puntos de color 0 para que se vea lo de atrás. Si el dibujo se sale de la pantalla lo recorta.
+- **Mando** (`mando`). La máquina tiene un registro con los botones apretados en este momento (la terminal solo sabe qué teclas se escribieron, no cuáles siguen apretadas). El mando es de un programa a la vez; mientras lo tiene, las teclas no llegan a la terminal, y Ctrl+C lo corta aunque se haya lanzado con `bg`.
+- **Reloj** (`milis`, `dormir`). Un reloj en milisegundos, que en la página es el de verdad: así un juego anda igual en una computadora rápida y en una lenta. `dormir` saca al proceso de la cola hasta su hora, sin gastar procesador. En las pruebas el reloj sale de los ciclos ejecutados, para que den siempre lo mismo.
+- **Cuadro retenido** (`presentar`). La placa de video guarda una copia de la pantalla cuando el programa se lo pide y muestra esa copia hasta el pedido siguiente. Sin eso se vería el dibujo a medio hacer: parpadeo.
+
+**El motor** (`os/lib/motor.pampa`) está escrito en Pampa encima de esas llamadas. La pantalla es un mapa de 20 por 12 baldosas de 16 puntos, con una franja de 8 puntos abajo para el marcador; cada baldosa puede frenar o no. Encima se mueven hasta 16 personajes. Los dibujos se escriben como 64 letras (8 filas de 8, un color por letra) y se ven al doble. En cada cuadro el motor repinta solo las baldosas que quedaron debajo de algo que se movió, después todos los personajes, presenta el cuadro, duerme lo que falte para cumplir el ritmo pedido y lee el mando. Si el juego viene atrasado o el reloj saltó (la pestaña estuvo en segundo plano), no intenta recuperar: sigue desde ahí.
+
+**El juego de muestra** (`os/programs/tero.pampa`, unas 200 líneas). Un tero junta huevos en un campo alambrado mientras los zorros lo recorren rebotando; cada cuatro huevos entra un zorro más. Con espacio levanta vuelo un momento: en el aire no lo alcanzan, pero tampoco junta, y después tiene que descansar. Va a 30 cuadros por segundo. Un cuadro del juego dura dos del navegador, en los que la página le da a la máquina unas 300 mil instrucciones: con un zorro el cuadro más caro cuesta unas 51 mil, con los seis (`tero dificil` empieza así) unas 113 mil, y el motor con sus 16 personajes moviéndose a la vez unas 205 mil. En la página el mando son las flechas o WASD, espacio, la x, Enter y Esc, y también unos botones que aparecen debajo de la pantalla mientras hay un juego andando, para jugar sin teclado.
 
 ### El lenguaje Pampa
 
@@ -256,6 +271,13 @@ func principal(args) {
 - Si se cierra la página mientras un programa está escribiendo un archivo, ese archivo puede quedar incompleto.
 - Dos pestañas abiertas a la vez comparten el mismo disco guardado: queda lo de la última que guardó.
 - El emulador rinde entre 14 y 16 millones de instrucciones por segundo (medido en Node y en el navegador). Pintar la pantalla entera con un rectángulo lleva menos de medio millón de instrucciones.
+- El motor de juegos no tiene sonido (la máquina tampoco), ni mapas más grandes que la pantalla, ni animación por cuadros, ni gravedad. Los personajes miden siempre 16 por 16 y chocan con un cuerpo de 12 por 12. Si un personaje se mueve más de 12 puntos por cuadro puede atravesar una baldosa.
+- El motor no nota si se cambian los puntos de un dibujo que ya está en pantalla: para cambiar la figura de un personaje hay que apuntarlo a otro dibujo (`p_dib`).
+- Un juego va, como mucho, a los cuadros por segundo de la página (60 por lo común), y su ritmo se redondea a esos cuadros. Con la pestaña en segundo plano el navegador casi la detiene, y el juego con ella.
+- Mientras un programa tiene el mando no se puede escribir en la terminal: hay que salir del juego (Esc) o cortarlo (Ctrl+C). Si un programa pide el mando y no mira nunca el botón de salir, solo queda Ctrl+C.
+- El mando se mira una vez por cuadro: un toque más corto que un cuadro (33 ms a 30 por segundo) se puede perder.
+- Empezar otra partida de `tero` rearma el campo entero y cuesta unas 600 mil instrucciones: se nota como un tirón de cuatro cuadros del navegador.
+- `tero` no guarda el mejor puntaje, y los botones en pantalla se probaron con toques simulados, no en un teléfono de verdad.
 - Hasta 8 procesos a la vez, de 32 KB cada uno.
 - Hasta 6 ventanas, de 24x8 a 300x170 puntos, con hasta 8 botones cada una. No cambian de tamaño. El teclado es de una sola ventana por vez, o de la terminal. Si llegan más de 8 clics sin que el programa los lea, los últimos se pierden.
 - Un programa con ventana ocupa la terminal salvo que se lo ejecute con `bg`.

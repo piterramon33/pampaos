@@ -213,6 +213,8 @@ s_help:
     .ascii "  resumen ARCHIVO    resumen (hash) del archivo\n"
     .ascii "  cifra              cifra y recupera archivos con una clave\n"
     .ascii "  cadena             cadena de bloques: cadena agregar TEXTO, cadena ver\n"
+    .ascii "Juegos (flechas o WASD, espacio, Esc sale):\n"
+    .ascii "  tero               un tero junta huevos y esquiva zorros\n"
     .ascii "Red (la otra maquina es la 2):\n"
     .ascii "  navegador 2/       navegador web; navegador solo dice como se usa\n"
     .ascii "  bg servidor        servidor web: entrega los archivos del disco\n"

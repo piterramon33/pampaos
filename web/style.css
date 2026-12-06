@@ -154,3 +154,15 @@ button:focus-visible, .screen:focus-within { outline: 2px solid var(--accent); o
   .layout { grid-template-columns: 1fr; }
   .screen { height: 56vh; }
 }
+
+/* El mando en pantalla: aparece mientras un juego lo esta usando. */
+.pad { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; user-select: none; -webkit-user-select: none; touch-action: none; }
+.pad[hidden] { display: none; }
+.pad button { min-width: 48px; min-height: 48px; padding: 0 12px; font: 600 15px var(--mono); color: var(--text); background: #171b14; border: 1px solid var(--line); border-radius: 8px; touch-action: none; }
+.pad button:active { background: #2a3322; }
+.pad-dir { display: grid; grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(3, 48px); gap: 4px; }
+.pad-dir button:nth-child(1) { grid-area: 1 / 2; }
+.pad-dir button:nth-child(2) { grid-area: 2 / 1; }
+.pad-dir button:nth-child(3) { grid-area: 2 / 3; }
+.pad-dir button:nth-child(4) { grid-area: 3 / 2; }
+.pad-act { display: flex; gap: 8px; align-items: center; }

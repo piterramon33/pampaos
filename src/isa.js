@@ -86,6 +86,7 @@ export const MMIO = {
   KBD_DATA: 0xffff0004,  // leer: saca una tecla de la cola, o -1 si está vacía
   KBD_PEEK: 0xffff0008,  // leer: próxima tecla sin sacarla, o -1
   TIMER: 0xffff0010,     // escribir: período del temporizador en ciclos (0 lo apaga)
+  CLOCK: 0xffff0014,     // leer: milisegundos desde que arrancó la máquina (el reloj de pared)
   // Disco de sectores de 512 bytes. Se cargan sector y dirección y después el
   // comando; la copia es inmediata y el resultado queda en DISK_STATUS.
   DISK_SECTOR: 0xffff0020, // escribir: número de sector
@@ -97,10 +98,16 @@ export const MMIO = {
   // La imagen vive en la memoria principal, donde diga VIDEO_ADDR.
   VIDEO_MODE: 0xffff0040,  // 0 = apagada, 1 = encendida
   VIDEO_ADDR: 0xffff0044,  // dirección física del primer píxel
+  // Cuadro retenido: al escribir 1, la placa guarda la imagen de ese momento y
+  // sigue mostrando esa hasta el próximo 1. Con 0 vuelve a mostrar la memoria
+  // en vivo. Así un programa puede dibujar un cuadro entero sin que se vea a medias.
+  VIDEO_SYNC: 0xffff0048,
   // Ratón: posición sobre la pantalla y botones (bit 0 = izquierdo, bit 1 = derecho).
   MOUSE_X: 0xffff0050,
   MOUSE_Y: 0xffff0054,
   MOUSE_BTN: 0xffff0058,
+  // Mando: los botones que están apretados en este momento (ver PAD).
+  PAD: 0xffff005c,
 
   // Placa de red. Una trama es un bloque de hasta 256 bytes; el primero dice
   // a qué máquina va. Cuando llega una, la placa interrumpe.
@@ -114,6 +121,12 @@ export const MMIO = {
 export const NET = { FRAME_MAX: 256, QUEUE: 16 };
 
 export const VIDEO = { WIDTH: 320, HEIGHT: 200 };
+
+// Botones del mando, un bit cada uno.
+export const PAD = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, A: 16, B: 32, START: 64, QUIT: 128 };
+
+// Sin un reloj de afuera, el tiempo de la máquina sale de sus ciclos, a este ritmo.
+export const CYCLES_PER_MS = 15000;
 
 export const SECTOR_SIZE = 512;
 

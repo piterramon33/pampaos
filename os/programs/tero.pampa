@@ -1,0 +1,223 @@
+// tero: el juego de muestra del motor de PampaOS.
+//
+// Un tero junta huevos en un campo alambrado mientras los zorros lo recorren
+// rebotando. Cada cuatro huevos entra un zorro mas. Con espacio el tero
+// levanta vuelo un momento: en el aire los zorros no lo alcanzan, pero
+// tampoco puede juntar huevos, y despues tiene que descansar.
+//
+// Flechas (o WASD) mueven, espacio vuela, Esc sale.
+// "tero dificil" empieza con los seis zorros adentro.
+
+#usar motor
+
+var d_tero[16];
+var d_vuela[16];
+var d_zorro[16];
+var d_huevo[16];
+
+var tero;
+var huevo;
+var zorros[6];
+var nzorros;
+var puntos;
+var vidas;
+var vuelo;      // cuadros que le quedan en el aire
+var descanso;   // cuadros hasta poder volar otra vez
+var golpe;      // cuadros en que no lo pueden tocar, despues de un golpe
+var fin;
+var inicio;     // zorros con que empieza la partida
+var lx;
+var ly;
+
+// Elige una baldosa de pasto lejos del tero y deja su lugar en lx, ly.
+func lugar() {
+  var n = 0;
+  var c;
+  var f;
+  var dx;
+  var dy;
+  mientras (n < 200) {
+    c = 1 + m_azar(18);
+    f = 1 + m_azar(10);
+    dx = c * 16 - p_x[tero];
+    dy = f * 16 - p_y[tero];
+    si (dx < 0) { dx = 0 - dx; }
+    si (dy < 0) { dy = 0 - dy; }
+    si (m_que(c, f) == 0 && dx + dy > 72) {
+      lx = c * 16;
+      ly = f * 16;
+      devolver;
+    }
+    n = n + 1;
+  }
+  lx = 16;
+  ly = 16;
+}
+
+func marcador() {
+  rect(0, 192, 320, 8, 0);
+  texto(2, 192, 14, "HUEVOS");
+  m_num(44, 192, 15, puntos);
+  texto(86, 192, 14, "VIDAS");
+  m_num(122, 192, 15, vidas);
+  si (fin) {
+    texto(146, 192, 12, "FIN. ESPACIO OTRA, ESC SALE");
+  } sino si (vuelo > 0) {
+    texto(146, 192, 11, "EN EL AIRE");
+  } sino si (descanso > 0) {
+    texto(146, 192, 8, "DESCANSA");
+  } sino {
+    texto(146, 192, 10, "ESPACIO: VOLAR");
+  }
+}
+
+func zorro_nuevo() {
+  var z;
+  si (nzorros >= 6) { devolver; }
+  lugar();
+  z = m_crear(d_zorro, lx, ly);
+  si (z < 0) { devolver; }
+  p_vx[z] = 1 + m_azar(2);
+  p_vy[z] = 1 + m_azar(2);
+  si (m_azar(2)) { p_vx[z] = 0 - p_vx[z]; }
+  si (m_azar(2)) { p_vy[z] = 0 - p_vy[z]; }
+  zorros[nzorros] = z;
+  nzorros = nzorros + 1;
+}
+
+func mata(col, fila) {
+  m_poner(col, fila, 2);
+}
+
+func preparar() {
+  var i = 0;
+  mientras (i < 16) { m_quitar(i); i = i + 1; }
+  // El campo: pasto, con alambrado alrededor y algunas matas.
+  i = 0;
+  mientras (i < 240) {
+    si (i < 20 || i >= 220 || i % 20 == 0 || i % 20 == 19) {
+      m_poner(i % 20, i / 20, 1);
+    } sino {
+      m_poner(i % 20, i / 20, 0);
+    }
+    i = i + 1;
+  }
+  mata(4, 3); mata(15, 3); mata(4, 8); mata(15, 8);
+  mata(9, 2); mata(10, 9); mata(6, 6); mata(13, 5);
+  mata(2, 5); mata(17, 6);
+  m_repintar();
+
+  puntos = 0;
+  vidas = 3;
+  vuelo = 0;
+  descanso = 0;
+  golpe = 0;
+  fin = 0;
+  nzorros = 0;
+  tero = m_crear(d_tero, 152, 88);
+  lugar();
+  huevo = m_crear(d_huevo, lx, ly);
+  i = 0;
+  mientras (i < inicio) { zorro_nuevo(); i = i + 1; }
+  marcador();
+}
+
+func mover_tero() {
+  var paso = 3;
+  si (vuelo > 0) { paso = 4; }
+  p_vx[tero] = 0;
+  p_vy[tero] = 0;
+  si (m_apretado(1)) { p_vx[tero] = 0 - paso; }
+  si (m_apretado(2)) { p_vx[tero] = paso; }
+  si (m_apretado(4)) { p_vy[tero] = 0 - paso; }
+  si (m_apretado(8)) { p_vy[tero] = paso; }
+  m_mover(tero);
+
+  si (vuelo > 0) {
+    vuelo = vuelo - 1;
+    si (vuelo == 0) {
+      p_dib[tero] = d_tero;
+      descanso = 75;
+      marcador();
+    }
+  } sino si (descanso > 0) {
+    descanso = descanso - 1;
+    si (descanso == 0) { marcador(); }
+  } sino si (m_recien(16)) {
+    vuelo = 24;
+    p_dib[tero] = d_vuela;
+    marcador();
+  }
+
+  // Despues de un golpe titila un rato, y en ese rato no lo vuelven a tocar.
+  si (golpe > 0) {
+    golpe = golpe - 1;
+    p_ve[tero] = ((golpe / 3) & 1) == 0;
+  }
+}
+
+func mover_zorros() {
+  var i = 0;
+  var z;
+  var r;
+  mientras (i < nzorros) {
+    z = zorros[i];
+    r = m_mover(z);
+    si (r & 1) { p_vx[z] = 0 - p_vx[z]; }
+    si (r & 2) { p_vy[z] = 0 - p_vy[z]; }
+    si (vuelo == 0 && golpe == 0 && m_tocan(tero, z)) {
+      vidas = vidas - 1;
+      golpe = 45;
+      si (vidas == 0) {
+        fin = 1;
+        golpe = 0;
+        p_ve[tero] = 1;
+      }
+      marcador();
+    }
+    i = i + 1;
+  }
+}
+
+func juntar() {
+  si (vuelo > 0 || !m_tocan(tero, huevo)) { devolver; }
+  puntos = puntos + 1;
+  lugar();
+  p_x[huevo] = lx;
+  p_y[huevo] = ly;
+  si (puntos % 4 == 0) { zorro_nuevo(); }
+  marcador();
+}
+
+func principal(arg) {
+  inicio = 1;
+  si (byte(arg, 0) == 'd') { inicio = 6; }
+  si (m_iniciar(33) < 0) {
+    escribir("tero: la pantalla o el mando estan ocupados por otro programa\n");
+    devolver;
+  }
+  escribir("tero: flechas o WASD mueven, espacio vuela, Esc sale\n");
+
+  m_dibujo(d_tero,  "....8......77c.....00....77700..777770...7ffff....c.c.....c.c...");
+  m_dibujo(d_vuela, "........f......f7f.77.f7.7f00f7...7007.....ff......cc...........");
+  m_dibujo(d_zorro, "6.....6.66...66.666666..6f6f66..66666666.6066666..66.66f..6..6..");
+  m_dibujo(d_huevo, "...........ff.....ffef....ffff...ff6fff..ffffff...fff6.....ff...");
+  m_baldosa(0, "..........a...........................a..........a..............", 2, 0);
+  m_baldosa(1, "..6...6.66666666..6...6...6...6.66666666..6...6...6...6.........", 2, 1);
+  m_baldosa(2, "..aaaa...a8aa8a.aaaa8aaaa8aaaaaaaaa8aa8a.aaaaaa...a66a.....66...", 2, 1);
+
+  preparar();
+  mientras (m_cuadro()) {
+    si (fin) {
+      si (m_recien(16)) { preparar(); }
+    } sino {
+      mover_tero();
+      mover_zorros();
+      si (!fin) { juntar(); }
+    }
+  }
+  m_terminar();
+  escribir("tero: juntaste ");
+  escribir_num(puntos);
+  escribir(" huevos\n");
+}

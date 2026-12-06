@@ -52,3 +52,13 @@
 .equ SYS_NSEND, 32    ; r1 = destino, r2 = datos, r3 = cuantos (0 a 240); 0, o -1. No avisa si el paquete se pierde
 .equ SYS_NRECV, 33    ; r1 = bufer, r2 = lugar, r3 = tics que espera (0 no espera); devuelve los bytes, o -1 si no llego nada
 .equ SYS_NSRC, 34     ; devuelve de donde vino el ultimo paquete recibido
+
+; Juegos. Las dos de pantalla son para el proceso que la pidio con SYS_GFX.
+.equ SYS_SPRITE, 35   ; r1 -> x, y, ancho, alto, datos, escala: pinta un dibujo de hasta 32x32 (un byte de color
+                      ; por punto; el 0 no se pinta), con cada punto agrandado de 1 a 4 veces
+.equ SYS_PAD, 36      ; r1 = 1 pide el mando y devuelve los botones apretados; 0 lo deja. Bits: 1 izquierda,
+                      ; 2 derecha, 4 arriba, 8 abajo, 16 A, 32 B, 64 Enter, 128 Esc. Mientras un proceso lo
+                      ; tiene, las teclas no llegan a la terminal y Ctrl+C lo termina
+.equ SYS_MILLIS, 37   ; devuelve los milisegundos desde que arranco la maquina
+.equ SYS_SLEEP, 38    ; r1 = milisegundos que duerme el proceso (hasta 60000)
+.equ SYS_FLIP, 39     ; r1 = 1 muestra lo dibujado y retiene ese cuadro hasta la proxima; 0 pantalla en vivo

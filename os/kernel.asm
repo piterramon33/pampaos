@@ -27,6 +27,9 @@
 .equ DISK_SIZE,   0xFFFF0030
 .equ VIDEO_MODE,  0xFFFF0040
 .equ VIDEO_ADDR,  0xFFFF0044
+.equ VIDEO_SYNC,  0xFFFF0048
+.equ CLOCK,       0xFFFF0014
+.equ PAD,         0xFFFF005C
 .equ MOUSE_X,     0xFFFF0050
 .equ MOUSE_Y,     0xFFFF0054
 .equ MOUSE_BTN,   0xFFFF0058
@@ -122,7 +125,12 @@
 .equ P_LIMIT,   80
 .equ P_NAME,    84            ; nombre del programa, 20 bytes
 .equ P_WAIT,    104           ; tic en que vence su espera de red, o 0
+.equ P_SLEEP,   108           ; milisegundo en que se despierta, o 0
 .equ P_SIZE,    112
+
+.equ SPR_MAX,   32            ; lado maximo de un dibujo (sprite)
+.equ SPR_SCALE, 4             ; escala maxima
+.equ SLEEP_MAX, 60000         ; lo mas que duerme una llamada, en ms
 
 .equ ST_FREE,    0
 .equ ST_READY,   1
@@ -332,6 +340,23 @@ sch_pick:
 ; proceso que la shell esta esperando en primer plano.
 ; ------------------------------------------------------------
 kbd_irq:
+    LI r1, pad_owner
+    LW r9, [r1]
+    CMPI r9, 0
+    JEQ kbd_normal
+kbd_pad:                      ; un juego tiene el mando: las teclas se descartan
+    LI r1, KBD_DATA
+    LW r2, [r1]
+    CMPI r2, -1
+    JEQ kbd_wake
+    CMPI r2, 3
+    JNE kbd_pad
+    MOV r1, r9                ; Ctrl+C termina al juego, este en primer plano o no
+    CALL proc_free
+    LI r1, str_ctrlc
+    CALL kputs
+    JMP kbd_wake
+kbd_normal:
     LI r1, KBD_PEEK
     LW r2, [r1]
     CMPI r2, 3
@@ -471,6 +496,16 @@ sys_entry:
     JEQ sys_nrecv
     CMPI r0, SYS_NSRC
     JEQ sys_nsrc
+    CMPI r0, SYS_SPRITE
+    JEQ sys_sprite
+    CMPI r0, SYS_PAD
+    JEQ sys_pad
+    CMPI r0, SYS_MILLIS
+    JEQ sys_millis
+    CMPI r0, SYS_SLEEP
+    JEQ sys_sleep
+    CMPI r0, SYS_FLIP
+    JEQ sys_flip
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -798,17 +833,27 @@ net_irq:
 net_timeouts:
     LI r1, ticks
     LW r1, [r1]
+    LI r5, CLOCK
+    LW r5, [r5]
     LI r2, proc_table
     LI r3, NPROC
 nt_loop:
     LW r4, [r2+P_STATE]
     CMPI r4, ST_BLOCKED
     JNE nt_next
+    LW r4, [r2+P_SLEEP]       ; los que duermen se despiertan por el reloj
+    CMPI r4, 0
+    JEQ nt_net
+    SUB r4, r5, r4
+    CMPI r4, 0
+    JGE nt_wake
+nt_net:
     LW r4, [r2+P_WAIT]
     CMPI r4, 0
     JEQ nt_next
     CMP r1, r4
     JLT nt_next
+nt_wake:
     LI r4, ST_READY
     SW r4, [r2+P_STATE]
 nt_next:
@@ -1015,6 +1060,233 @@ sys_nsrc:
     JEQ sys_err
     LW r0, [r0+N_SRC]
     JMP sys_ret
+
+; ------------------------------------------------------------
+; Juegos: dibujos (sprites), mando, reloj y cuadro retenido
+; ------------------------------------------------------------
+
+; sys_sprite: r1 -> x, y, ancho, alto, datos, escala.
+; Los datos son ancho por alto bytes, un color cada uno; el 0 no se pinta.
+; Cada punto del dibujo ocupa escala por escala puntos de la pantalla.
+sys_sprite:
+    LI r4, gfx_owner
+    LW r4, [r4]
+    CMP r4, r8
+    JNE sys_err
+    MOV r2, r1
+    LI r3, 24
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r6, r0
+    LW r10, [r6]              ; r10 = x
+    LW r11, [r6+4]            ; r11 = y
+    LW r12, [r6+8]            ; r12 = ancho
+    LW r13, [r6+12]           ; r13 = alto
+    LW r9, [r6+20]            ; r9 = escala
+    CMPI r12, 1
+    JLT sys_err
+    CMPI r12, SPR_MAX
+    JGT sys_err
+    CMPI r13, 1
+    JLT sys_err
+    CMPI r13, SPR_MAX
+    JGT sys_err
+    CMPI r9, 1
+    JLT sys_err
+    CMPI r9, SPR_SCALE
+    JGT sys_err
+    LI r0, COORD_MAX
+    CMP r10, r0
+    JGT sys_err
+    CMP r11, r0
+    JGT sys_err
+    LI r0, -COORD_MAX
+    CMP r10, r0
+    JLT sys_err
+    CMP r11, r0
+    JLT sys_err
+    LW r2, [r6+16]
+    MUL r3, r12, r13
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r2, r0                ; r2 = los datos
+    CMPI r10, 0               ; si no entra entero en la pantalla, va punto
+    JLT sp_slow               ; por punto y recortado
+    CMPI r11, 0
+    JLT sp_slow
+    MUL r3, r12, r9
+    ADD r3, r3, r10
+    CMPI r3, SCREEN_W
+    JGT sp_slow
+    MUL r3, r13, r9
+    ADD r3, r3, r11
+    CMPI r3, SCREEN_H
+    JGT sp_slow
+    LI r5, SCREEN_W
+    MUL r5, r5, r11
+    ADD r5, r5, r10
+    LI r3, FB_ADDR
+    ADD r5, r5, r3            ; r5 = donde empieza en la pantalla
+sp_row:                       ; cada fila del dibujo se pinta "escala" veces
+    MOV r6, r9
+sp_rep:
+    MOV r1, r5
+    MOV r4, r2
+    MOV r7, r12
+sp_px:
+    LB r0, [r4]
+    CMPI r0, 0
+    JEQ sp_skip
+    CMPI r9, 2
+    JNE sp_any
+    SB r0, [r1]
+    SB r0, [r1+1]
+    JMP sp_skip
+sp_any:
+    MOV r3, r9
+    MOV r11, r1
+sp_fill:
+    SB r0, [r11]
+    ADDI r11, r11, 1
+    ADDI r3, r3, -1
+    CMPI r3, 0
+    JNE sp_fill
+sp_skip:
+    ADD r1, r1, r9
+    ADDI r4, r4, 1
+    ADDI r7, r7, -1
+    CMPI r7, 0
+    JNE sp_px
+    ADDI r5, r5, SCREEN_W
+    ADDI r6, r6, -1
+    CMPI r6, 0
+    JNE sp_rep
+    ADD r2, r2, r12
+    ADDI r13, r13, -1
+    CMPI r13, 0
+    JNE sp_row
+    JMP sys_ok
+sp_slow:
+    LI r1, spr_s
+    SW r9, [r1]               ; escala
+    SW r2, [r1+4]             ; por donde van los datos
+    LI r3, 0
+    SW r3, [r1+12]            ; fila
+sps_y:
+    LI r1, spr_s
+    LI r3, 0
+    SW r3, [r1+8]             ; columna
+sps_x:
+    LI r6, spr_s
+    LW r7, [r6+4]
+    LB r5, [r7]
+    ADDI r7, r7, 1
+    SW r7, [r6+4]
+    CMPI r5, 0
+    JEQ sps_next
+    LW r3, [r6]
+    LW r1, [r6+8]
+    MUL r1, r1, r3
+    ADD r1, r1, r10
+    LW r2, [r6+12]
+    MUL r2, r2, r3
+    ADD r2, r2, r11
+    MOV r4, r3
+    LI r9, screen_surface
+    CALL draw_rect
+sps_next:
+    LI r6, spr_s
+    LW r1, [r6+8]
+    ADDI r1, r1, 1
+    SW r1, [r6+8]
+    CMP r1, r12
+    JLT sps_x
+    LW r1, [r6+12]
+    ADDI r1, r1, 1
+    SW r1, [r6+12]
+    CMP r1, r13
+    JLT sps_y
+    JMP sys_ok
+
+; sys_pad: r1 = 1 pide el mando y devuelve los botones apretados; 0 lo deja.
+; Mientras un proceso tiene el mando, las teclas no llegan a la terminal.
+sys_pad:
+    LI r4, pad_owner
+    LW r5, [r4]
+    CMPI r1, 0
+    JEQ pad_off
+    CMPI r1, 1
+    JNE sys_err
+    CMPI r5, 0
+    JEQ pad_take
+    CMP r5, r8
+    JNE sys_err               ; lo tiene otro proceso
+pad_take:
+    SW r8, [r4]
+    LI r1, PAD
+    LW r0, [r1]
+    JMP sys_ret
+pad_off:
+    CMP r5, r8
+    JNE sys_err
+    LI r5, 0
+    SW r5, [r4]
+    JMP sys_ok
+
+; sys_millis: milisegundos desde que arranco la maquina.
+sys_millis:
+    LI r1, CLOCK
+    LW r0, [r1]
+    JMP sys_ret
+
+; sys_sleep: r1 = milisegundos (hasta un minuto). La hora de despertar queda
+; en el PCB: cada vez que algo despierta al proceso, la llamada se repite y
+; vuelve a dormir si todavia no es la hora.
+sys_sleep:
+    LI r4, CLOCK
+    LW r4, [r4]
+    LW r5, [r8+P_SLEEP]
+    CMPI r5, 0
+    JNE sleep_check
+    CMPI r1, 0
+    JLE sys_ok
+    LI r5, SLEEP_MAX
+    CMP r1, r5
+    JLE sleep_len
+    MOV r1, r5
+sleep_len:
+    ADD r5, r4, r1
+    CMPI r5, 0
+    JNE sleep_set
+    LI r5, 1                  ; el 0 quiere decir "no duerme"
+sleep_set:
+    SW r5, [r8+P_SLEEP]
+    JMP block_retry
+sleep_check:
+    SUB r4, r4, r5
+    CMPI r4, 0
+    JLT block_retry
+    LI r5, 0
+    SW r5, [r8+P_SLEEP]
+    JMP sys_ok
+
+; sys_flip: r1 = 1 muestra lo dibujado hasta ahora y retiene ese cuadro
+; hasta la proxima vez; 0 vuelve a mostrar la pantalla en vivo.
+sys_flip:
+    LI r4, gfx_owner
+    LW r4, [r4]
+    CMP r4, r8
+    JNE sys_err
+    CMPI r1, 0
+    JEQ flip_set
+    CMPI r1, 1
+    JNE sys_err
+flip_set:
+    LI r4, VIDEO_SYNC
+    SW r1, [r4]
+    JMP sys_ok
 
 ; ------------------------------------------------------------
 ; Llamadas de archivos
@@ -1435,6 +1707,8 @@ gfx_release:
     LI r2, 0
     SW r2, [r1]
     LI r1, VIDEO_MODE
+    SW r2, [r1]
+    LI r1, VIDEO_SYNC         ; y deja de retener el cuadro
     SW r2, [r1]
     RET
 
@@ -3036,6 +3310,13 @@ proc_free_pnext:
     JNE proc_free_ports
     LI r6, 0
     SW r6, [r1+P_WAIT]
+    SW r6, [r1+P_SLEEP]
+    LI r4, pad_owner          ; si tenia el mando, queda libre
+    LW r5, [r4]
+    CMP r5, r1
+    JNE proc_free_nopad
+    SW r6, [r4]
+proc_free_nopad:
     LW r1, [r1+P_BASE]
     CALL kfree
     POP r1
@@ -3373,6 +3654,8 @@ str_ps_blocked: .asciz "    bloqueado   "
 
     .align 4
 gfx_owner:  .word 0           ; PCB del proceso dueno de la pantalla, o 0
+pad_owner:  .word 0           ; PCB del proceso que tiene el mando, o 0
+spr_s:      .word 0, 0, 0, 0  ; sys_sprite: escala, datos, columna, fila
 screen_surface:
     .word FB_ADDR, SCREEN_W, SCREEN_H, SCREEN_W
 .include "os/lib/font.inc"
