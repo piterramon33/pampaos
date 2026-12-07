@@ -1,6 +1,6 @@
 // Interfaz web: ensambla el sistema, crea la máquina y conecta la terminal.
 
-import { buildSystem, compileProgram, installPrograms, makeDisk, SOURCES, withLibs } from '../src/build.js';
+import { buildHypervisor, buildSystem, compileProgram, HYPER, installPrograms, joinDisks, loadHypervisor, makeDisk, SOURCES, withLibs } from '../src/build.js';
 import { CPU } from '../src/cpu.js';
 import { PAD, STATUS, VIDEO } from '../src/isa.js';
 import { Hub } from '../src/net.js';
@@ -97,6 +97,111 @@ function tick2() {
   term2.textContent = text2;
   term2.scrollTop = term2.scrollHeight;
 }
+
+// --- Hipervisor -------------------------------------------------------------
+//
+// Una tercera máquina, más grande, donde arranca el hipervisor con dos PampaOS
+// invitados. Se enciende a pedido (ocupa 12 MB) y sus discos no se guardan.
+// No tiene pantalla: solo la consola del invitado que se ve.
+
+const term3 = $('term3');
+const keys3 = $('keys3');
+const btnHyper = $('btn-hyper');
+const btnSwap = $('btn-swap');
+let cpu3 = null;
+let hyper = null;
+let text3 = '';
+let dirty3 = false;
+
+async function hyperOn() {
+  btnHyper.disabled = true;
+  try {
+    hyper ??= await buildHypervisor(readSource);
+    const machine = new CPU({
+      memSize: HYPER.MEM,
+      clock: () => Math.floor(performance.now()),
+      onConsole: (code) => {
+        if (code === 8) {
+          if (text3.length && text3[text3.length - 1] !== '\n') text3 = text3.slice(0, -1);
+        } else if (code === 10 || code >= 32) {
+          text3 += String.fromCharCode(code);
+          if (text3.length > 8000) text3 = text3.slice(text3.indexOf('\n', text3.length - 4000) + 1);
+        }
+        dirty3 = true;
+      },
+    });
+    machine.attachDisk(joinDisks(Array.from({ length: HYPER.GUESTS }, () => makeDisk(system.programs))));
+    loadHypervisor(machine, hyper.image, system.image);
+    text3 = '';
+    dirty3 = true;
+    hyperOn.reported = false;
+    cpu3 = machine;
+  } catch (e) {
+    text3 = `No se pudo encender: ${e.message}\n`;
+    dirty3 = true;
+  }
+  btnHyper.disabled = false;
+  hyperButtons();
+}
+
+function hyperOff() {
+  cpu3 = null; // la memoria de la máquina se libera
+  text3 += '\nApagada.\n';
+  dirty3 = true;
+  hyperButtons();
+}
+
+function hyperButtons() {
+  btnHyper.textContent = cpu3 ? 'Apagar' : 'Encender';
+  btnSwap.disabled = !cpu3;
+  keys3.disabled = !cpu3;
+}
+
+function tick3() {
+  if (cpu3 && !paused && !cpu3.halted) {
+    const deadline = performance.now() + 4;
+    do {
+      cpu3.run(SLICE);
+    } while (!cpu3.waiting && !cpu3.halted && performance.now() < deadline);
+  }
+  if (cpu3 && cpu3.halted && !hyperOn.reported) {
+    hyperOn.reported = true;
+    text3 += `\n*** El hipervisor se detuvo${cpu3.panic ? `: ${cpu3.panic}` : ''} ***\n`;
+    dirty3 = true;
+  }
+  if (!dirty3) return;
+  dirty3 = false;
+  term3.textContent = text3;
+  term3.scrollTop = term3.scrollHeight;
+}
+
+btnHyper.addEventListener('click', () => {
+  if (!system) return;
+  if (cpu3) hyperOff();
+  else hyperOn().then(() => keys3.focus({ preventScroll: true }));
+});
+
+btnSwap.addEventListener('click', () => {
+  if (cpu3) cpu3.pushKey(HYPER.SWITCH_KEY);
+  keys3.focus({ preventScroll: true });
+});
+
+// La orden se manda entera al apretar Enter; Ctrl+C corta lo que esté corriendo.
+keys3.addEventListener('keydown', (e) => {
+  if (!cpu3) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    for (const ch of keys3.value) {
+      const code = ch.charCodeAt(0);
+      if (code >= 32 && code < 127) cpu3.pushKey(code);
+    }
+    cpu3.pushKey(10);
+    keys3.value = '';
+  } else if (e.ctrlKey && e.key.toLowerCase() === 'c' && keys3.selectionStart === keys3.selectionEnd) {
+    e.preventDefault();
+    cpu3.pushKey(3);
+  }
+});
 
 // --- Disco ----------------------------------------------------------------
 //
@@ -253,6 +358,7 @@ function frame(now) {
   renderDisplay();
   render();
   tick2();
+  tick3();
   requestAnimationFrame(frame);
 }
 
@@ -680,7 +786,7 @@ const ROADMAP = [
   ['partial', 'Algoritmo de cifrado (propio, con resumen y sello; para aprender, no protege secretos reales)'],
   ['partial', 'Blockchain (bloques enganchados, prueba de trabajo y copia entre máquinas; sin firmas ni monedas)'],
   ['partial', 'Motor de videojuegos'],
-  ['pending', 'Hipervisor'],
+  ['partial', 'Hipervisor (dos PampaOS invitados fijos, por trampa y emulación; sin red ni reinicio de un invitado)'],
 ];
 const TAGS = { done: 'hecho', partial: 'en parte', pending: 'pendiente' };
 for (const [status, name] of ROADMAP) {

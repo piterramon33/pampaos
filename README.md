@@ -61,7 +61,7 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 | Algoritmo de cifrado | En parte | `os/programs/cifra.pampa`, `os/lib/h64.pampa` | `cifra`, escrito en Pampa: un cifrador de bloques propio (16 vueltas, bloque de 64 bits, en modo contador), claves sacadas de una palabra con un resumen propio (H64, también en `resumen`) y un sello que descubre la clave equivocada o un archivo cambiado. Es para aprender: nadie lo analizó, el resumen es de 64 bits y la máquina no tiene azar de verdad. No sirve para proteger secretos reales. Falta: claves públicas, firmas, intercambio de claves |
 | Blockchain | En parte | `os/programs/cadena.pampa` | `cadena`, escrito en Pampa: bloques enganchados por su resumen, prueba de trabajo, revisión que descubre cualquier cambio, y `cadena traer N`, que baja la cadena de otra máquina por la red y la adopta si es válida y más larga. Es para aprender. Falta: firmas, transacciones y saldos, nodos que se avisan solos, dificultad que se ajusta; con una prueba de trabajo de menos de un segundo cualquiera puede rehacer la cadena entera |
 | Motor de videojuegos | En parte | `os/lib/motor.pampa`, `os/programs/tero.pampa` | Un motor en Pampa (`#usar motor`): mapa de 20x12 baldosas, hasta 16 personajes de 16x16 con velocidad, choques contra baldosas y entre personajes, repintado solo de lo que cambió, ritmo fijo de cuadros con el reloj, mando y azar. Se apoya en cinco llamadas nuevas del kernel (`sprite`, `mando`, `milis`, `dormir`, `presentar`). Trae un juego de muestra, `tero`. Falta: sonido, mapas más grandes que la pantalla (desplazamiento), animación por cuadros, personajes de otros tamaños, física (gravedad, saltos) |
-| Hipervisor | Pendiente | | Varias máquinas P32 invitadas dentro de una anfitriona |
+| Hipervisor | En parte | `os/hiper.asm` | Un monitor en ensamblador que arranca en lugar del kernel en una máquina de 12 MB y corre adentro dos PampaOS sin modificar, cada uno con 4 MB, su disco de 1 MB y su consola. Funciona por trampa y emulación: el kernel invitado corre en modo usuario y cada instrucción privilegiada o acceso a un dispositivo lo resuelve el hipervisor. Reparte el procesador entre los invitados, cambia cuál se ve con una tecla y si un invitado se rompe detiene solo a ese. Las pruebas comparan un invitado letra por letra con la máquina sola y le tiran invitados hostiles. Falta: más de dos invitados o crearlos y reiniciarlos en marcha, red para los invitados, pantalla del hipervisor en la página, un hipervisor adentro de otro |
 
 Una pieza figura como hecha solo si funciona de verdad y tiene pruebas en `test/`.
 
@@ -78,6 +78,7 @@ src/net.js       concentrador que une las placas de red de varias máquinas
 src/video.js     paleta de colores y paso de la pantalla de la máquina a la página
 src/build.js     ensambla el kernel, compila y ensambla los programas, y arma el disco
 os/kernel.asm    kernel
+os/hiper.asm     hipervisor: arranca en lugar del kernel y corre dos PampaOS invitados
 os/lib/          números de llamadas al sistema, rutinas comunes de los programas, dibujos de las letras (font.txt) y el resumen H64 que comparten varios programas en Pampa (h64.pampa)
 os/programs/     shell, utilidades y ejemplos, en ensamblador (.asm) y en Pampa (.pampa)
 os/paquetes/     lo que traen los paquetes que vienen en el disco
@@ -90,7 +91,7 @@ test/            pruebas (node --test)
 
 - 16 registros de 32 bits (`r0` a `r15`; `r14` es el puntero de pila).
 - Instrucciones de una palabra, con una segunda palabra cuando llevan un inmediato o una dirección.
-- Dos modos. En modo usuario toda dirección se suma a `base` y se compara con `limit`: un proceso ve su memoria desde 0 y no puede salir de ella. Las instrucciones que tocan registros de control son privilegiadas.
+- Dos modos. En modo usuario toda dirección se suma a `base` y se compara con `limit`: un proceso ve su memoria desde 0 y no puede salir de ella. Las instrucciones que tocan registros de control son privilegiadas. Un bit del registro de estado (`TW`) hace que esperar una interrupción (`WFI`) también lo sea: lo usa el hipervisor.
 - Trampas por llamada al sistema, temporizador, teclado y fallas (instrucción ilegal, memoria, división por cero).
 - Dispositivos mapeados en memoria a partir de `0xFFFF0000`, solo accesibles desde el kernel.
 
@@ -217,6 +218,22 @@ Un juego necesita cuatro cosas que el sistema no tenía, y cada una es una pieza
 
 **El juego de muestra** (`os/programs/tero.pampa`, unas 200 líneas). Un tero junta huevos en un campo alambrado mientras los zorros lo recorren rebotando; cada cuatro huevos entra un zorro más. Con espacio levanta vuelo un momento: en el aire no lo alcanzan, pero tampoco junta, y después tiene que descansar. Va a 30 cuadros por segundo. Un cuadro del juego dura dos del navegador, en los que la página le da a la máquina unas 300 mil instrucciones: con un zorro el cuadro más caro cuesta unas 51 mil, con los seis (`tero dificil` empieza así) unas 113 mil, y el motor con sus 16 personajes moviéndose a la vez unas 205 mil. En la página el mando son las flechas o WASD, espacio, la x, Enter y Esc, y también unos botones que aparecen debajo de la pantalla mientras hay un juego andando, para jugar sin teclado.
 
+### El hipervisor
+
+`os/hiper.asm` es otro programa de arranque, de unas mil líneas: en una máquina de 12 MB ocupa el primer tramo de 4 MB y le da un tramo a cada uno de sus dos invitados. En cada tramo se carga la misma imagen del kernel que usa la máquina sola, sin cambiarle un byte.
+
+- **El kernel invitado corre en modo usuario** de la máquina real, con `base` en su tramo y `limit` de 4 MB. Cree que está en modo kernel porque el hipervisor le lleva una máquina de mentira: sus registros de control, su modo y si tiene las interrupciones permitidas viven en una tabla del hipervisor, no en el procesador.
+- **Trampa y emulación.** Cuando el invitado ejecuta una instrucción privilegiada (`MFC`, `MTC`, `IRET`, `HALT`) el procesador real falla por instrucción ilegal; el hipervisor lee la instrucción, hace lo que habría hecho sobre la máquina de mentira y sigue. Cuando toca un dispositivo (direcciones desde `0xFFFF0000`) falla por memoria, y el hipervisor atiende la lectura o escritura contra el dispositivo virtual de ese invitado.
+- **Los procesos del invitado.** Cuando el kernel invitado pasa a uno de sus procesos, el hipervisor arma la ventana real juntando las dos: `base` real = tramo + `base` del invitado, y un `limit` recortado para que no se salga del tramo. Las llamadas al sistema y las fallas de esos procesos caen primero en el hipervisor, que se las pasa al kernel invitado como si vinieran del procesador.
+- **Para atrapar la espera** hizo falta un bit nuevo en el procesador (`TW`): con él, un `WFI` en modo usuario es una trampa. Sin eso un invitado ocioso dormiría a la máquina entera. Es el único cambio que se le hizo a P32.
+- **Dispositivos.** Cada invitado tiene su consola, su cola de teclas, su temporizador y su mitad del disco (sus sectores se corren al tramo que le toca, con los límites revisados). El teclado, la pantalla y el mando son del invitado que se ve; la tecla 29 (Ctrl+]) pasa al otro. Lo que un invitado escribe mientras no se lo ve se guarda (los últimos 2048 caracteres) y aparece al volver.
+- **El reparto.** El temporizador real le da a cada invitado un turno de 20 mil ciclos. Un invitado que espera no gasta turnos; cuando esperan los dos, espera la máquina.
+- **Si un invitado se rompe** (su kernel falla o se detiene), el hipervisor avisa cuál, por qué y dónde, y el otro sigue.
+
+Las pruebas (`test/hiper.test.js`) corren el mismo guion de 32 órdenes en la máquina sola y en un invitado y exigen la misma salida letra por letra; después cargan invitados hechos a mano que intentan salirse (ventanas más grandes que su memoria, bases que dan la vuelta a los 32 bits, pedidos de disco y de pantalla fuera de su tramo, basura en lugar de un kernel) y revisan que el vecino y el hipervisor queden intactos.
+
+En la página está en una sección aparte: se enciende a pedido y muestra solo la consola.
+
 ### El lenguaje Pampa
 
 ```
@@ -286,5 +303,11 @@ func principal(args) {
 - El título de una ventana tiene hasta 19 caracteres; con uno más largo, `ventana` devuelve -1. Un botón tiene que entrar entero en su ventana y medir al menos 8 por 9.
 - `pantalla(1)` es para un solo programa por vez. `texto` dibuja hasta 63 caracteres por llamada. No hay imágenes ni líneas en diagonal: solo rectángulos, puntos y texto.
 - El ratón se consulta, no avisa: un programa gráfico tiene que preguntar en un ciclo.
+- El hipervisor tiene dos invitados fijos, de 4 MB y 1 MB de disco cada uno: no se crean, apagan ni reinician en marcha, y un invitado detenido queda así hasta reiniciar la máquina. Los invitados no tienen placa de red.
+- Adentro de un invitado todo va más lento, y cuánto depende de cuántas veces entra a su kernel, porque cada entrada son unas diez trampas al hipervisor (unas 140 instrucciones cada una). Medido en las pruebas: calcular (`fib`) tarda 1,5 veces, arrancar y `hola` unas 2,5, y `ls`, que escribe letra por letra, 16 veces. `tero` mantiene sus 30 cuadros por segundo.
+- Con los dos invitados ocupados, a cada uno le pasan los tics más despacio: su temporizador solo avanza en sus turnos.
+- De lo que un invitado escribe sin que se lo vea se guardan los últimos 2048 caracteres. De la pantalla gráfica no se guarda nada: al volver se ve desde el cuadro siguiente que presente.
+- Un hipervisor no puede correr adentro de otro: el invitado no ve el bit `TW`.
+- En la página, la máquina del hipervisor no tiene pantalla gráfica ni guarda sus discos.
 - La consola solo maneja ASCII.
 - Con la pestaña del navegador oculta, la máquina queda en pausa.

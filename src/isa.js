@@ -63,7 +63,7 @@ export const OPCODE = new Map(INSTR.map(([name, fmt], op) => [name, { op, fmt }]
 
 // Registros de control.
 export const CR = {
-  status: 0,   // bit 0: interrupciones habilitadas; bit 1: modo usuario; bits 8-10: banderas
+  status: 0,   // bit 0: interrupciones habilitadas; bit 1: modo usuario; bit 2: atrapar WFI; bits 8-10: banderas
   estatus: 1,  // copia de status al entrar a una trampa
   epc: 2,      // dirección a la que vuelve IRET
   cause: 3,    // motivo de la trampa
@@ -77,7 +77,10 @@ export const CR = {
 
 export const CAUSE = { SYSCALL: 1, TIMER: 2, KEYBOARD: 3, ILLEGAL: 4, MEMORY: 5, DIVZERO: 6, NET: 7 };
 
-export const STATUS = { IE: 1, USER: 2, Z: 0x100, LT: 0x200, LTU: 0x400 };
+// TW ("atrapar WFI"): con este bit, un WFI en modo usuario es una falla en vez
+// de una espera. Lo usa el hipervisor para enterarse de que un invitado no
+// tiene nada que hacer y darle el procesador a otro.
+export const STATUS = { IE: 1, USER: 2, TW: 4, Z: 0x100, LT: 0x200, LTU: 0x400 };
 
 // Dispositivos mapeados en memoria (solo accesibles en modo kernel).
 export const MMIO = {

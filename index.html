@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PampaOS</title>
   <meta name="description" content="Un sistema operativo propio sobre un procesador propio, corriendo en el navegador.">
-  <link rel="stylesheet" href="web/style.css?v=8">
+  <link rel="stylesheet" href="web/style.css?v=9">
 </head>
 <body>
   <header class="top">
@@ -72,6 +72,17 @@
     <div class="code-bar">
       <button id="btn-reset2" type="button">Reiniciar la máquina 2</button>
       <span class="net-stats" id="st-net"></span>
+    </div>
+  </section>
+
+  <section class="net" aria-labelledby="hyper-title">
+    <h2 id="hyper-title">Hipervisor: dos PampaOS en una máquina</h2>
+    <p>Una tercera máquina, de 12 MB, donde no arranca PampaOS sino un hipervisor escrito en ensamblador. Adentro corren dos PampaOS sin modificar, cada uno convencido de que la máquina es suya, con su memoria, su disco y sus procesos. Se ve un invitado por vez; lo que el otro escribe mientras tanto aparece al volver. Probá <code>escribir nota hola</code> en uno, cambiá de invitado y fijate con <code>ls</code> que el otro no la tiene. Acá no hay pantalla gráfica y los discos no se guardan.</p>
+    <pre id="term3" aria-label="Consola de la máquina del hipervisor">Apagada.</pre>
+    <div class="code-bar">
+      <button id="btn-hyper" type="button">Encender</button>
+      <button id="btn-swap" type="button" disabled>Cambiar de invitado</button>
+      <input id="keys3" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="100" placeholder="Una orden para el invitado y Enter" aria-label="Orden para el invitado que se ve" disabled>
     </div>
   </section>
 

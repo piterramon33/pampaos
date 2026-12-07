@@ -3,6 +3,7 @@
 import { CAUSE, CR, CYCLES_PER_MS, MMIO, NET, SECTOR_SIZE, SP, STATUS, VIDEO } from './isa.js';
 
 const FLAGS = STATUS.Z | STATUS.LT | STATUS.LTU;
+const TRAP_WFI = STATUS.USER | STATUS.TW;
 const PEND_TIMER = 1;
 const PEND_KBD = 2;
 const PEND_NET = 4;
@@ -414,7 +415,10 @@ export class CPU {
           continue;
         case 39: this._privileged(); r[a] = this._readCR(b); break; // MFC
         case 40: this._privileged(); this._writeCR(b, r[a]); break; // MTC
-        case 41: this.waiting = true; break; // WFI
+        case 41: // WFI
+          if ((this.status & TRAP_WFI) === TRAP_WFI) throw this._fault.set(CAUSE.ILLEGAL, pc);
+          this.waiting = true;
+          break;
         default:
           throw this._fault.set(CAUSE.ILLEGAL, pc);
       }

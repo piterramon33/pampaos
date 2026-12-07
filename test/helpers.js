@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { buildSystem, installPrograms, makeDisk } from '../src/build.js';
+import { buildHypervisor, buildSystem, HYPER, installPrograms, joinDisks, loadHypervisor, makeDisk } from '../src/build.js';
 import { CPU } from '../src/cpu.js';
 
 const root = new URL('..', import.meta.url);
@@ -19,6 +19,37 @@ export async function boot({ disk, prepare, ...options } = {}) {
   m.cpu = new CPU({ onConsole: (c) => { m.out += String.fromCharCode(c); } });
   m.cpu.attachDisk(m.disk);
   m.cpu.loadImage(system.image);
+  drive(m);
+  m.until((s) => s.endsWith('pampa> '));
+  return m;
+}
+
+// Arranca la maquina del hipervisor con sus dos invitados. options.guests
+// dice que arranca cada uno: 'pampaos' (lo comun) o una imagen propia, para
+// probar con invitados hechos a mano. Lo demas es como en boot().
+// m.disks son los discos de los invitados y m.swap() pasa a ver el otro.
+export async function bootHyper({ guests = ['pampaos', 'pampaos'], prepare, ...options } = {}) {
+  const system = await buildSystem(read, options);
+  const hyper = await buildHypervisor(read);
+  const m = { out: '', system, hyper };
+  const all = joinDisks(guests.map(() => makeDisk(system.programs)));
+  m.disks = guests.map((_, g) => all.subarray(g * HYPER.GUEST_DISK, (g + 1) * HYPER.GUEST_DISK));
+  m.disk = m.disks[0];
+  if (prepare) prepare(m.disks);
+  m.cpu = new CPU({ memSize: HYPER.MEM, onConsole: (c) => { m.out += String.fromCharCode(c); } });
+  m.cpu.attachDisk(all);
+  loadHypervisor(m.cpu, hyper.image, guests.map((g) => (g === 'pampaos' ? system.image : g)));
+  drive(m);
+  m.swap = () => {
+    m.mark = m.out.length;
+    m.cpu.pushKey(HYPER.SWITCH_KEY);
+    return m.until(/\[invitado [0-9]]\n/);
+  };
+  if (guests[0] === 'pampaos') m.until((s) => s.endsWith('pampa> '));
+  return m;
+}
+
+function drive(m) {
 
   // Cómo avanza el tiempo. Una prueba con varias máquinas en red lo cambia
   // para que avancen todas a la par.
@@ -28,7 +59,7 @@ export async function boot({ disk, prepare, ...options } = {}) {
   m.until = (test, maxCycles = 50_000_000) => {
     const from = m.mark ?? 0;
     const limit = m.cpu.cycles + maxCycles;
-    const ok = () => (typeof test === 'string' ? m.out.slice(from).includes(test) : test(m.out.slice(from)));
+    const ok = () => (typeof test === 'string' ? m.out.slice(from).includes(test) : test instanceof RegExp ? test.test(m.out.slice(from)) : test(m.out.slice(from)));
     while (!ok()) {
       if (m.cpu.halted) throw new Error(`la máquina se detuvo: ${m.cpu.panic}\n${m.out}`);
       if (m.cpu.cycles >= limit) throw new Error(`no se cumplió la condición esperada. Salida:\n${m.out.slice(from)}`);
@@ -43,7 +74,4 @@ export async function boot({ disk, prepare, ...options } = {}) {
     for (const ch of line + '\n') m.cpu.pushKey(ch.charCodeAt(0));
     return m.until((s) => s.endsWith('pampa> '), maxCycles);
   };
-
-  m.until((s) => s.endsWith('pampa> '));
-  return m;
 }

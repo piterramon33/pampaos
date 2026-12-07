@@ -37,7 +37,7 @@ export const PACKAGES = [
 
 // Archivos fuente que hacen falta para armar el sistema.
 export const SOURCES = [
-  'os/kernel.asm', 'os/lib/sys.inc', 'os/lib/ulib.inc', 'os/lib/font.txt',
+  'os/kernel.asm', 'os/hiper.asm', 'os/lib/sys.inc', 'os/lib/ulib.inc', 'os/lib/font.txt',
   ...PROGRAMS.map((name) => `os/programs/${name}.asm`),
   ...PAMPA_PROGRAMS.map((name) => `os/programs/${name}.pampa`),
   ...PAMPA_LIBS.map((name) => `os/lib/${name}.pampa`),
@@ -184,6 +184,36 @@ export async function buildSystem(read, { extra = {}, pampa = {} } = {}) {
 // Copia los programas del sistema al disco, reemplazando los que ya estén.
 // Se hace en cada arranque: así el disco de un visitante recibe las versiones
 // nuevas y borrar `sh` no deja la máquina inservible.
+// El hipervisor (os/hiper.asm): una maquina mas grande donde corren varios
+// PampaOS invitados, cada uno con su tramo de memoria y de disco.
+export const HYPER = {
+  GUESTS: 2,
+  GUEST_MEM: 4 << 20,   // memoria de cada invitado
+  GUEST_DISK: 1 << 20,  // y disco
+  MEM: 12 << 20,        // memoria de la maquina: el hipervisor y los invitados
+  SWITCH_KEY: 29,       // la tecla que pasa a ver el otro invitado
+};
+
+export async function buildHypervisor(read) {
+  const { bytes: image, symbols } = assembleNamed('hiper', await expand('os/hiper.asm', read));
+  return { image, symbols };
+}
+
+// Deja en la memoria de la maquina el hipervisor y, al principio del tramo
+// de cada invitado, la imagen que va a arrancar (una sola para todos, o una
+// lista con la de cada uno).
+export function loadHypervisor(cpu, hyper, guest) {
+  cpu.loadImage(hyper, 0);
+  for (let g = 0; g < HYPER.GUESTS; g++) cpu.loadImage(Array.isArray(guest) ? guest[g] : guest, (g + 1) * HYPER.GUEST_MEM);
+}
+
+// El disco de la maquina del hipervisor: los de los invitados, uno atras de otro.
+export function joinDisks(disks) {
+  const all = new Uint8Array(HYPER.GUESTS * HYPER.GUEST_DISK);
+  disks.forEach((disk, g) => all.set(disk.subarray(0, HYPER.GUEST_DISK), g * HYPER.GUEST_DISK));
+  return all;
+}
+
 export function installPrograms(disk, programs) {
   for (const [name, bytes] of Object.entries(programs)) pfs.write(disk, name, bytes);
   return disk;
