@@ -1,3 +1,0 @@
-User-agent: *
-Allow: /
-Sitemap: https://pampaos.pedromramon.com/sitemap.xml
