@@ -2,6 +2,7 @@
 //   bd crear TABLA COL1 COL2 ...
 //   bd agregar TABLA VALOR1 VALOR2 ...
 //   bd ver TABLA [donde COL OP VALOR]         OP es = != < > <= >=
+//     (desde el shell, < y > van protegidos: \> o ">"; adentro de bd, sin nada)
 //   bd contar TABLA [donde COL OP VALOR]
 //   bd cambiar TABLA COL = VALOR [donde COL OP VALOR]
 //   bd borrar TABLA donde COL OP VALOR

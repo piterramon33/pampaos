@@ -2,18 +2,34 @@
 ; Lee una linea, reconoce los comandos internos y, si no es ninguno,
 ; intenta ejecutar un programa con ese nombre y espera a que termine.
 ; Con barras (A | B | C) arma una tuberia: lo que escribe cada programa
-; lo lee el que sigue.
+; lo lee el que sigue. "PROG > ARCHIVO" y "PROG < ARCHIVO" tambien son
+; tuberias: al final se agrega un guardar, o al principio un cat.
+; NOMBRE=TEXTO guarda una variable y $NOMBRE la pega en cualquier linea.
+; correr ARCHIVO ejecuta los renglones de un archivo.
+;
+; Antes de mirar una linea se la copia a expbuf pegando las variables. Los
+; signos | < > $ que estan entre comillas o despues de una barra invertida
+; se copian con el bit alto puesto, para que no se tomen por operadores, y
+; se les saca justo antes de pasarle el texto a un programa.
 
 .include "os/lib/sys.inc"
 
 .equ LINE_MAX, 62
 .equ NSTAGE, 4                ; programas en una tuberia (el kernel tiene 3 tuberias)
+.equ NVAR, 8                  ; variables
+.equ VNAME, 16                ; nombre de una variable, con el 0
+.equ VVAL, 48                 ; su texto, con el 0
+.equ VAR_SIZE, 64
 
 start:
     LI r1, s_welcome
     CALL u_puts
 
 prompt:
+    LI r4, script_fd          ; mientras corre un guion, las lineas salen de el
+    LW r4, [r4]
+    CMPI r4, 0
+    JGE script_line
     LI r1, cwdbuf             ; fuera de la raiz, el indicador dice en que carpeta esta
     LI r0, SYS_GETCWD
     SYSCALL
@@ -31,6 +47,7 @@ prompt_root:
     CALL u_puts
     LI r8, linebuf            ; r8 = inicio de la linea
     LI r9, 0                  ; r9 = largo
+    LI r11, 0                 ; r11 = 1 si alguna tecla ya no entro
 
 read_key:
     LI r0, SYS_GETC
@@ -44,15 +61,19 @@ read_key:
     CMPI r0, 127              ; y suprimir
     JGE read_key
     CMPI r9, LINE_MAX
-    JGE read_key
+    JGE key_over
     ADD r2, r8, r9
     SB r0, [r2]
     ADDI r9, r9, 1
     MOV r1, r0
     CALL u_putc               ; eco
     JMP read_key
+key_over:                     ; no entra: no se muestra, y la linea no se va a ejecutar
+    LI r11, 1
+    JMP read_key
 
 backspace:
+    LI r11, 0                 ; lo que queda es lo que se ve
     CMPI r9, 0
     JEQ read_key
     ADDI r9, r9, -1
@@ -66,17 +87,50 @@ line_done:
     SB r3, [r2]
     LI r1, 10
     CALL u_putc
+    CMPI r11, 0               ; una linea cortada seria otra orden: no se ejecuta
+    JNE key_long
     CMPI r9, 0
     JEQ prompt
 
-    MOV r1, r8                ; con una barra, es una tuberia
+have_line:                    ; hay una linea en linebuf
+    LI r8, linebuf
+hl_space:                     ; los espacios de adelante no cuentan
+    LB r2, [r8]
+    CMPI r2, ' '
+    JNE hl_start
+    ADDI r8, r8, 1
+    JMP hl_space
+hl_start:
+    CMPI r2, 0                ; un renglon en blanco
+    JEQ prompt
+    CMPI r2, '#'              ; un comentario
+    JEQ prompt
+    MOV r10, r8
+    CALL expand
+    CMPI r0, 0
+    JNE line_long
+    LI r8, expbuf             ; r8 = la linea con las variables pegadas
+    LB r2, [r8]
+    CMPI r2, 0
+    JEQ prompt
+    CALL assign
+    CMPI r0, 0
+    JNE prompt
+
+    MOV r1, r8                ; con una barra o una flecha, es una tuberia
 find_bar:
     LB r2, [r1]
     CMPI r2, '|'
     JEQ pipeline
+    CMPI r2, '<'
+    JEQ pipeline
+    CMPI r2, '>'
+    JEQ pipeline
     ADDI r1, r1, 1
     CMPI r2, 0
     JNE find_bar
+    MOV r1, r8
+    CALL unmark
 
     ; Corta la linea en el primer espacio: r8 = comando, r10 = argumentos.
     MOV r1, r8
@@ -117,6 +171,16 @@ find_bar:
     CALL u_strcmp
     CMPI r0, 0
     JEQ do_cd
+    MOV r1, r8
+    LI r2, c_vars
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ do_vars
+    MOV r1, r8
+    LI r2, c_correr
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ do_correr
 
     ; No es un comando interno: se busca en el disco un programa con ese
     ; nombre y se ejecuta en primer plano con el resto de la linea.
@@ -136,14 +200,525 @@ not_found:
     CALL u_puts
     JMP prompt
 
+key_long:
+    LI r1, s_key_long
+    CALL u_puts
+    JMP prompt
+
+line_long:
+    LI r1, s_long
+    CALL u_puts
+    JMP prompt
+
+; ------------------------------------------------------------
+; Guiones
+; ------------------------------------------------------------
+; Lee del guion el renglon que sigue. No muestra el indicador ni el
+; renglon. Al llegar al final cierra el archivo y vuelve el teclado.
+script_line:
+    LI r8, linebuf
+    LI r9, 0
+    LI r10, 0                 ; r10 = 1 si el renglon no entra
+sl_read:
+    LI r1, script_fd
+    LW r1, [r1]
+    LI r2, chbuf
+    LI r3, 1
+    LI r0, SYS_READ
+    SYSCALL
+    CMPI r0, 1
+    JNE sl_eof
+    LI r2, chbuf
+    LB r2, [r2]
+    CMPI r2, 10
+    JEQ sl_end
+    CMPI r2, 32               ; lo mismo que no deja pasar el teclado
+    JLT sl_read
+    CMPI r2, 127
+    JGE sl_read
+    CMPI r9, LINE_MAX
+    JGE sl_over
+    ADD r3, r8, r9
+    SB r2, [r3]
+    ADDI r9, r9, 1
+    JMP sl_read
+sl_over:
+    LI r10, 1
+    JMP sl_read
+sl_eof:
+    LI r1, script_fd
+    LW r1, [r1]
+    LI r0, SYS_CLOSE
+    SYSCALL
+    LI r1, script_fd
+    LI r2, -1
+    SW r2, [r1]
+sl_end:
+    ADD r2, r8, r9
+    LI r3, 0
+    SB r3, [r2]
+    CMPI r10, 0
+    JNE sl_long
+    CMPI r9, 0
+    JEQ prompt
+    JMP have_line
+sl_long:                      ; un renglon cortado seria otra orden: no se ejecuta
+    LI r1, s_sc_long
+    CALL u_puts
+    JMP prompt
+
+do_correr:
+    LI r4, script_fd
+    LW r4, [r4]
+    CMPI r4, 0
+    JGE correr_nested
+    MOV r1, r10
+    LI r2, 0
+    LI r0, SYS_OPEN
+    SYSCALL
+    CMPI r0, 0
+    JLT correr_missing
+    LI r4, script_fd
+    SW r0, [r4]
+    JMP prompt
+correr_nested:
+    LI r1, s_sc_nested
+    CALL u_puts
+    JMP prompt
+correr_missing:
+    LI r1, s_sc_missing
+    CALL u_puts
+    JMP prompt
+
+; ------------------------------------------------------------
+; Variables
+; ------------------------------------------------------------
+; expand: copia la linea en r10 a expbuf pegando las variables y marcando lo que
+; esta entre comillas o despues de una barra invertida. Las comillas se
+; copian (los programas las siguen recibiendo); la barra invertida no.
+; Devuelve 0, o -1 si la linea no entra. Usa r0 a r7 y r10 a r13.
+expand:                       ; r10 = de donde lee
+    LI r11, expbuf            ; r11 = donde escribe
+    LI r12, 0                 ; r12 = 1 entre comillas
+    LI r13, 0                 ; r13 = cuanto lleva escrito
+ex_loop:
+    LB r2, [r10]
+    CMPI r2, 0
+    JEQ ex_end
+    CMPI r2, '"'
+    JNE ex_bs
+    LI r3, 1
+    SUB r12, r3, r12
+    JMP ex_put
+ex_bs:
+    CMPI r2, 92               ; barra invertida
+    JNE ex_quoted
+    LB r3, [r10+1]
+    CMPI r3, '|'
+    JEQ ex_esc
+    CMPI r3, '<'
+    JEQ ex_esc
+    CMPI r3, '>'
+    JEQ ex_esc
+    CMPI r3, '$'
+    JEQ ex_esc
+    CMPI r3, '"'
+    JEQ ex_esc
+    CMPI r3, 92
+    JEQ ex_esc
+    JMP ex_put
+ex_esc:
+    ADDI r10, r10, 1
+    ADDI r2, r3, 128
+    JMP ex_put
+ex_quoted:
+    CMPI r12, 0
+    JEQ ex_var
+    CMPI r2, '|'
+    JEQ ex_mark
+    CMPI r2, '<'
+    JEQ ex_mark
+    CMPI r2, '>'
+    JEQ ex_mark
+    CMPI r2, '$'
+    JEQ ex_mark
+    JMP ex_put
+ex_mark:
+    ADDI r2, r2, 128
+    JMP ex_put
+ex_var:
+    CMPI r2, '$'
+    JNE ex_put
+    ADDI r4, r10, 1           ; r4 = el nombre, r5 = su largo
+    LI r5, 0
+    LB r2, [r4]               ; un nombre no empieza con un numero
+    CMPI r2, '0'
+    JLT ex_name
+    CMPI r2, '9'
+    JLE ex_lit
+ex_name:
+    ADD r6, r4, r5
+    LB r2, [r6]
+    CALL name_char
+    CMPI r0, 0
+    JEQ ex_named
+    ADDI r5, r5, 1
+    JMP ex_name
+ex_named:
+    CMPI r5, 0
+    JNE ex_look
+ex_lit:
+    LI r2, '$'                ; un signo suelto queda como esta
+    JMP ex_put
+ex_look:
+    MOV r1, r4
+    MOV r2, r5
+    ADD r10, r4, r5           ; sigue despues del nombre
+    CALL var_find
+    CMPI r0, 0
+    JEQ ex_loop               ; una variable que no existe no pega nada
+    ADDI r4, r0, VNAME
+ex_val:
+    LB r2, [r4]
+    CMPI r2, 0
+    JEQ ex_loop
+    CMPI r13, LINE_MAX
+    JGE ex_long
+    SB r2, [r11]
+    ADDI r11, r11, 1
+    ADDI r13, r13, 1
+    ADDI r4, r4, 1
+    JMP ex_val
+ex_put:
+    CMPI r13, LINE_MAX
+    JGE ex_long
+    SB r2, [r11]
+    ADDI r11, r11, 1
+    ADDI r13, r13, 1
+    ADDI r10, r10, 1
+    JMP ex_loop
+ex_end:
+    LI r3, 0
+    SB r3, [r11]
+    LI r0, 0
+    RET
+ex_long:
+    LI r0, -1
+    RET
+
+; name_char: r0 = 1 si r2 puede ir en el nombre de una variable. Conserva r2.
+name_char:
+    LI r0, 1
+    CMPI r2, '_'
+    JEQ nc_ret
+    CMPI r2, '0'
+    JLT nc_no
+    CMPI r2, '9'
+    JLE nc_ret
+    CMPI r2, 'A'
+    JLT nc_no
+    CMPI r2, 'Z'
+    JLE nc_ret
+    CMPI r2, 'a'
+    JLT nc_no
+    CMPI r2, 'z'
+    JLE nc_ret
+nc_no:
+    LI r0, 0
+nc_ret:
+    RET
+
+; var_find: r1 = nombre, r2 = su largo -> r0 = la variable, o 0. Usa r3 a r7.
+var_find:
+    LI r0, 0
+    CMPI r2, VNAME
+    JGE vf_ret
+    LI r4, vars
+    LI r5, NVAR
+vf_slot:
+    LB r3, [r4]
+    CMPI r3, 0
+    JEQ vf_next
+    LI r6, 0
+vf_cmp:
+    CMP r6, r2
+    JGE vf_tail
+    ADD r7, r1, r6
+    LB r7, [r7]
+    ADD r3, r4, r6
+    LB r3, [r3]
+    CMP r7, r3
+    JNE vf_next
+    ADDI r6, r6, 1
+    JMP vf_cmp
+vf_tail:
+    ADD r3, r4, r6
+    LB r3, [r3]
+    CMPI r3, 0
+    JNE vf_next
+    MOV r0, r4
+    RET
+vf_next:
+    ADDI r4, r4, VAR_SIZE
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE vf_slot
+vf_ret:
+    RET
+
+; assign: si la linea en r8 es NOMBRE=TEXTO guarda la variable (sin texto,
+; la borra) y devuelve 1; si no, devuelve 0. Usa r0 a r7 y r10 a r13.
+assign:
+    LB r2, [r8]
+    CMPI r2, '0'
+    JLT as_scan
+    CMPI r2, '9'
+    JLE as_no
+as_scan:
+    LI r10, 0                 ; r10 = largo del nombre
+as_name:
+    ADD r4, r8, r10
+    LB r2, [r4]
+    CALL name_char
+    CMPI r0, 0
+    JEQ as_named
+    ADDI r10, r10, 1
+    JMP as_name
+as_named:
+    CMPI r10, 0
+    JEQ as_no
+    CMPI r2, '='
+    JNE as_no
+    CMPI r10, VNAME
+    JGE as_bad_name
+    ADD r11, r8, r10
+    ADDI r11, r11, 1          ; r11 = el texto
+    MOV r1, r11
+    CALL unmark
+    MOV r1, r11
+    CALL u_strlen
+    MOV r13, r0               ; r13 = su largo
+    CMPI r13, VVAL
+    JGE as_bad_val
+    MOV r1, r8
+    MOV r2, r10
+    CALL var_find
+    MOV r12, r0               ; r12 = la variable, si ya estaba
+    CMPI r13, 0
+    JNE as_set
+    CMPI r12, 0
+    JEQ as_yes
+    LI r3, 0
+    SB r3, [r12]
+    JMP as_yes
+as_set:
+    CMPI r12, 0
+    JNE as_write
+    LI r12, vars
+    LI r5, NVAR
+as_free:
+    LB r3, [r12]
+    CMPI r3, 0
+    JEQ as_write
+    ADDI r12, r12, VAR_SIZE
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE as_free
+    LI r1, s_var_full
+    CALL u_puts
+    JMP as_yes
+as_write:
+    LI r4, 0
+as_wname:
+    CMP r4, r10
+    JGE as_wname_end
+    ADD r5, r8, r4
+    LB r3, [r5]
+    ADD r5, r12, r4
+    SB r3, [r5]
+    ADDI r4, r4, 1
+    JMP as_wname
+as_wname_end:
+    ADD r5, r12, r4
+    LI r3, 0
+    SB r3, [r5]
+    MOV r1, r11
+    ADDI r2, r12, VNAME
+    CALL copy
+as_yes:
+    LI r0, 1
+    RET
+as_no:
+    LI r0, 0
+    RET
+as_bad_name:
+    LI r1, s_var_name
+    CALL u_puts
+    JMP as_yes
+as_bad_val:
+    LI r1, s_var_val
+    CALL u_puts
+    JMP as_yes
+
+do_vars:
+    LI r11, vars
+    LI r12, NVAR
+dv_loop:
+    LB r2, [r11]
+    CMPI r2, 0
+    JEQ dv_next
+    MOV r1, r11
+    CALL u_puts
+    LI r1, '='
+    CALL u_putc
+    ADDI r1, r11, VNAME
+    CALL u_puts
+    LI r1, 10
+    CALL u_putc
+dv_next:
+    ADDI r11, r11, VAR_SIZE
+    ADDI r12, r12, -1
+    CMPI r12, 0
+    JNE dv_loop
+    JMP prompt
+
+; unmark: saca el bit alto de los signos protegidos del texto en r1. Usa r2.
+unmark:
+    LB r2, [r1]
+    CMPI r2, 0
+    JEQ um_ret
+    CMPI r2, 128
+    JLT um_next
+    ADDI r2, r2, -128
+    SB r2, [r1]
+um_next:
+    ADDI r1, r1, 1
+    JMP unmark
+um_ret:
+    RET
+
+; copy: copia el texto en r1 a r2, con su 0. Deja r2 en ese 0. Usa r3.
+copy:
+    LB r3, [r1]
+    SB r3, [r2]
+    CMPI r3, 0
+    JEQ copy_ret
+    ADDI r1, r1, 1
+    ADDI r2, r2, 1
+    JMP copy
+copy_ret:
+    RET
+
 ; ------------------------------------------------------------
 ; Tuberias
 ; ------------------------------------------------------------
 ; Parte la linea en las barras (r11 = cuantos programas), crea una tuberia
 ; entre cada par de vecinos (r12 = cuantas), lanza los programas, suelta
 ; las tuberias y espera a que terminen todos.
+;
+; Antes saca de la linea las redirecciones ("< ARCHIVO" y "> ARCHIVO", en
+; cualquier lugar) y las deja como un programa mas en cada punta:
+; "cat ARCHIVO" adelante y "guardar -s ARCHIVO" atras.
 pipeline:
+    LI r3, 0
+    LI r4, in_name
+    SB r3, [r4]
+    LI r4, out_name
+    SB r3, [r4]
+    MOV r12, r8
+rd_scan:
+    LB r2, [r12]
+    CMPI r2, 0
+    JEQ rd_done
+    LI r13, in_name           ; r13 = donde va el nombre
+    CMPI r2, '<'
+    JEQ rd_take
+    LI r13, out_name
+    CMPI r2, '>'
+    JEQ rd_take
+    ADDI r12, r12, 1
+    JMP rd_scan
+rd_take:
+    LB r3, [r13]
+    CMPI r3, 0
+    JNE rd_twice
+    LI r3, ' '                ; lo que se saca queda en blanco
+    SB r3, [r12]
+    ADDI r12, r12, 1
+rd_space:
+    LB r2, [r12]
+    CMPI r2, ' '
+    JNE rd_name
+    ADDI r12, r12, 1
+    JMP rd_space
+rd_name:
+    LI r5, 0
+rd_copy:
+    LB r2, [r12]
+    CMPI r2, 0
+    JEQ rd_named
+    CMPI r2, ' '
+    JEQ rd_named
+    CMPI r2, '|'
+    JEQ rd_named
+    CMPI r2, '<'
+    JEQ rd_named
+    CMPI r2, '>'
+    JEQ rd_named
+    CMPI r2, 128
+    JLT rd_plain
+    ADDI r2, r2, -128
+rd_plain:
+    SB r2, [r13]
+    ADDI r13, r13, 1
+    ADDI r5, r5, 1
+    LI r3, ' '
+    SB r3, [r12]
+    ADDI r12, r12, 1
+    JMP rd_copy
+rd_named:
+    LI r3, 0
+    SB r3, [r13]
+    CMPI r5, 0
+    JEQ rd_noname
+    JMP rd_scan
+rd_twice:
+    LI r1, s_rd_twice
+    CALL u_puts
+    JMP prompt
+rd_noname:
+    LI r1, s_rd_noname
+    CALL u_puts
+    JMP prompt
+rd_missing:
+    LI r1, s_rd_missing
+    CALL u_puts
+    JMP prompt
+rd_done:
     LI r11, 0
+    LI r4, in_name
+    LB r2, [r4]
+    CMPI r2, 0
+    JEQ pl_begin
+    LI r1, in_name            ; si no se puede leer se avisa aca: si no, el
+    LI r2, 0                  ; mensaje de cat le llegaria al programa
+    LI r0, SYS_OPEN
+    SYSCALL
+    CMPI r0, 0
+    JLT rd_missing
+    MOV r1, r0
+    LI r0, SYS_CLOSE
+    SYSCALL
+    LI r1, s_in_cmd
+    LI r2, in_cmd
+    CALL copy
+    LI r1, in_name
+    CALL copy
+    LI r3, stages
+    LI r4, in_cmd
+    SW r4, [r3]
+    LI r11, 1
+pl_begin:
     MOV r12, r8               ; r12 = por donde va en la linea
 pl_stage:
     LB r2, [r12]              ; saltea los espacios de adelante
@@ -181,6 +756,41 @@ pl_cut:
 pl_last:
     MOV r13, r12
     CALL pl_trim
+
+    LI r4, out_name
+    LB r2, [r4]
+    CMPI r2, 0
+    JEQ pl_marks
+    CMPI r11, NSTAGE
+    JGE pl_many
+    LI r1, s_out_cmd
+    LI r2, out_cmd
+    CALL copy
+    LI r1, out_name
+    CALL copy
+    MOV r4, r11
+    ADD r4, r4, r4
+    ADD r4, r4, r4
+    LI r3, stages
+    ADD r3, r3, r4
+    LI r5, out_cmd
+    SW r5, [r3]
+    ADDI r11, r11, 1
+pl_marks:
+    LI r13, 0                 ; los signos protegidos vuelven a ser letras comunes
+pl_mark:
+    CMP r13, r11
+    JGE pl_marked
+    MOV r4, r13
+    ADD r4, r4, r4
+    ADD r4, r4, r4
+    LI r3, stages
+    ADD r3, r3, r4
+    LW r1, [r3]
+    CALL unmark
+    ADDI r13, r13, 1
+    JMP pl_mark
+pl_marked:
 
     LI r12, 0                 ; una tuberia entre cada par de vecinos
 pl_pipes:
@@ -404,6 +1014,21 @@ c_tics:   .asciz "tics"
 c_bg:     .asciz "bg"
 c_matar:  .asciz "matar"
 c_cd:     .asciz "cd"
+c_vars:   .asciz "vars"
+c_correr: .asciz "correr"
+s_in_cmd:  .asciz "cat "
+s_out_cmd: .asciz "guardar -s "
+s_key_long:   .asciz "la linea pasa de 62 letras y no se ejecuta\n"
+s_long:       .asciz "con las variables pegadas la linea pasa de 62 letras\n"
+s_var_name:   .asciz "el nombre de una variable lleva hasta 15 letras\n"
+s_var_val:    .asciz "una variable guarda hasta 47 letras\n"
+s_var_full:   .asciz "no quedan variables libres (hasta 8); NOMBRE= borra una\n"
+s_rd_twice:   .asciz "una linea lleva un solo < y un solo >\n"
+s_rd_noname:  .asciz "falta el archivo despues de < o >\n"
+s_rd_missing: .asciz "no existe ese archivo\n"
+s_sc_nested:  .asciz "correr: un guion no puede correr otro\n"
+s_sc_missing: .asciz "correr: no existe ese archivo\n"
+s_sc_long:    .asciz "correr: un renglon pasa de 62 letras y no se ejecuta\n"
 s_root:   .asciz "/"
 s_cd_err: .asciz "no existe esa carpeta\n"
 
@@ -415,8 +1040,8 @@ s_tics:      .asciz " tics desde el arranque\n"
 s_bg1:       .asciz "[pid "
 s_bg2:       .asciz "] en segundo plano\n"
 s_kill_err:  .asciz "no se pudo terminar ese proceso\n"
-s_pl_empty:  .asciz "falta un programa a un lado de la barra\n"
-s_pl_many:   .asciz "una tuberia admite hasta 4 programas\n"
+s_pl_empty:  .asciz "falta un programa a un lado de la barra o de la flecha\n"
+s_pl_many:   .asciz "una tuberia admite hasta 4 programas, contando < y >\n"
 s_pl_pipes:  .asciz "no quedan tuberias libres\n"
 s_pl_spawn:  .asciz "no se pudo armar la tuberia: solo van programas del disco, y hasta 8 procesos\n"
 s_help:
@@ -428,6 +1053,8 @@ s_help:
     .ascii "  bg NOMBRE   ejecuta un programa en segundo plano\n"
     .ascii "  matar PID   termina un proceso\n"
     .ascii "  cd CARPETA  entra a una carpeta (cd .. sube, cd solo vuelve a la raiz)\n"
+    .ascii "  vars        muestra las variables\n"
+    .ascii "  correr ARCHIVO   ejecuta los renglones de un archivo (# es un comentario)\n"
     .ascii "Cualquier otra palabra ejecuta el programa del disco con ese nombre:\n"
     .ascii "  ls [CARPETA]       archivos y carpetas de donde estas\n"
     .ascii "  cat ARCHIVO        muestra un archivo\n"
@@ -458,6 +1085,9 @@ s_help:
     .ascii "Tuberias: lo que escribe un programa lo lee el siguiente (hasta 4):\n"
     .ascii "  ls | wc            cuenta los archivos; tambien leen asi cat y guardar\n"
     .ascii "  ls | guardar lista deja en un archivo lo que escribe otro programa\n"
+    .ascii "Redireccion: hola > saludo guarda lo que escribe; wc < saludo se lo da a leer\n"
+    .ascii "Variables: d=docs/nota guarda un texto y $d lo pega: cat $d\n"
+    .ascii "  \\> o \">\" pasan el signo tal cual: bd ver gente donde edad \\> 30\n"
     .ascii "Juegos (flechas o WASD, espacio, Esc sale):\n"
     .ascii "  tero               un tero junta huevos y esquiva zorros\n"
     .ascii "Red (la otra maquina es la 2):\n"
@@ -466,7 +1096,16 @@ s_help:
     .asciz "Ctrl+C corta el programa en primer plano.\n"
 
 linebuf: .space 64
+expbuf:  .space 64            ; la linea con las variables pegadas
 cwdbuf:  .space 64
+in_name:  .space 64           ; el archivo de "<" y el de ">"
+out_name: .space 64
+in_cmd:   .space 72           ; "cat ARCHIVO" y "guardar -s ARCHIVO"
+out_cmd:  .space 80
+chbuf:    .space 4
+.align 4
+script_fd: .word -1           ; el guion que se esta corriendo, o -1
+vars:    .space NVAR*VAR_SIZE ; nombre[16] y texto[48]; libre si el nombre esta vacio
 .align 4
 stages:  .space NSTAGE*4      ; donde empieza cada programa de la tuberia
 pipes:   .space NSTAGE*4      ; las tuberias creadas

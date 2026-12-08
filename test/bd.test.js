@@ -14,7 +14,12 @@ async function machine(options = {}) {
     while (!m.cpu.diskSettled) m.cpu.run(100);
     return pfs.read(m.disk, name);
   };
-  m.run = (line) => m.command(line, LONG).replace(/pampa> $/, '').slice(line.length + 1);
+  // Desde el shell, los < y > de una condición van con una barra invertida
+  // adelante: sueltos son una redirección.
+  m.run = (line) => {
+    const typed = line.replace(/[<>]/g, '\\$&');
+    return m.command(typed, LONG).replace(/pampa> $/, '').slice(typed.length + 1);
+  };
   // Entra a bd, escribe esas órdenes y sale. Devuelve lo que respondió cada una.
   m.session = (...lines) => {
     const out = m.command(`bd\n${lines.join('\n')}\nsalir`, LONG);
@@ -173,12 +178,12 @@ test('una fila que no entra en un renglón se rechaza sin cambiar la tabla', asy
 test('una orden que el shell pudo haber cortado no se hace', async () => {
   const m = await machine({ prepare: (d) => pfs.write(d, 'gente.bd', table(...GENTE)) });
   const original = m.file('gente.bd');
-  // El shell se queda con 62 letras: a esta le sacaría el "donde" y el
-  // cambio caería en todas las filas.
+  // En el shell entran 62 letras: cortada, a esta le faltaría el "donde" y
+  // el cambio caería en todas las filas. El shell ya no la ejecuta.
   const cortada = 'bd cambiar gente ciudad = "San Fernando del Valle de Catamarca" donde nombre = Ana';
   m.mark = m.out.length;
   for (const ch of `${cortada}\n`) m.cpu.pushKey(ch.charCodeAt(0));
-  assert.match(m.until((s) => s.endsWith('pampa> '), LONG), /\nbd: esa orden es muy larga para el shell/);
+  assert.match(m.until((s) => s.endsWith('pampa> '), LONG), /\nla linea pasa de 62 letras y no se ejecuta\n/);
   assert.deepEqual(m.file('gente.bd'), original);
   // Con 62 justas tampoco (no se sabe si seguía); con 61 sí.
   const justa = `bd agregar gente ${'k'.repeat(41)} 1 2`;

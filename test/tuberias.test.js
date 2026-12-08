@@ -297,8 +297,8 @@ test('tubería: un programa que sigue pidiendo teclas después del final no qued
 test('tubería: errores al escribirla', async () => {
   const m = await boot();
   const mem = shown(m, 'mem');
-  for (const line of ['ls |', '| wc', 'ls | | wc', '|', 'ls |   ', ' | ']) assert.equal(shown(m, line), 'falta un programa a un lado de la barra\n', line);
-  assert.equal(shown(m, 'ls | cat | cat | cat | wc'), 'una tuberia admite hasta 4 programas\n');
+  for (const line of ['ls |', '| wc', 'ls | | wc', '|', 'ls |   ', ' | ']) assert.equal(shown(m, line), 'falta un programa a un lado de la barra o de la flecha\n', line);
+  assert.equal(shown(m, 'ls | cat | cat | cat | wc'), 'una tuberia admite hasta 4 programas, contando < y >\n');
   for (const line of ['ls | noexiste', 'noexiste | wc', 'ls | cat | noexiste', 'ls | ps', 'ayuda | wc', 'ls | bg hola']) {
     assert.match(shown(m, line), /^no se pudo armar la tuberia/, line);
     assert.match(shown(m, 'ps'), IDLE, line);

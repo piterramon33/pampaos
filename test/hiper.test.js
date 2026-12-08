@@ -118,10 +118,11 @@ const SCRIPT = [
   'ayuda', 'ls', 'hola', 'fib', 'primos', 'contar', 'escribir nota uno dos  tres', 'cat nota', 'cp nota otra',
   'wc otra', 'rm nota', 'df', 'crash', 'cero', 'privada', 'ps', 'mem', 'resumen otra',
   'cifra cerrar mate otra otra.cif', 'cifra abrir mate otra.cif otra2', 'cat otra2', 'cifra abrir malo otra.cif x',
-  'bd crear gente nombre edad', 'bd agregar gente Ana 31', 'bd agregar gente Luis 27', 'bd ver gente donde edad > 30',
+  'bd crear gente nombre edad', 'bd agregar gente Ana 31', 'bd agregar gente Luis 27', 'bd ver gente donde edad \\> 30',
   'vc', 'paq lista', 'paq instalar juegos', 'ls', 'navegador 2/', 'noexiste',
   'ls | wc', 'cat otra2 | cat | wc', 'ls | noexiste',
   'mkdir docs', 'escribir docs/nota adentro', 'cd docs', 'ls | wc', 'mv nota /nota2', 'cd /', 'rm docs', 'ls',
+  'hola > saludo', 'wc < saludo', 'q=saludo', 'cat $q | wc', 'vars',
 ];
 const EXTRA = {
   cero: String.raw`func principal() { var a = 0; escribir("divido\n"); escribir_num(7 / a); escribir("no\n"); }`,

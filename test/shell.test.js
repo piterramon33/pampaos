@@ -1,0 +1,339 @@
+// El shell: redirección (> y <), variables, signos protegidos y guiones.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as pfs from '../src/pfs.js';
+import { boot } from './helpers.js';
+
+const LONG = 900_000_000;
+const TICK = 20_000;
+const ESC = 27;
+const HOLA = 'Hola desde un proceso de usuario de PampaOS.\n';
+const WC_HOLA = '1 lineas, 8 palabras, 45 bytes\n';
+const IDLE = /^ {2}PID {2}ESTADO {6}PROGRAMA\n {2}0 {4}listo {7}idle\n {2}1 {4}ejecutando {2}sh\n$/;
+const EMPTY = 'falta un programa a un lado de la barra o de la flecha\n';
+const MANY = 'una tuberia admite hasta 4 programas, contando < y >\n';
+const bytes = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+const text = (data) => data && String.fromCharCode(...data);
+
+async function machine(files = {}, options = {}) {
+  const m = await boot({
+    ...options,
+    prepare: (d) => { for (const [name, data] of Object.entries(files)) pfs.write(d, name, bytes(data)); },
+  });
+  m.file = (name) => { while (!m.cpu.diskSettled) m.cpu.run(100); return text(pfs.read(m.disk, name)); };
+  // Lo que mostró una orden, sin su eco ni el indicador del final.
+  m.run = (line) => m.command(line, LONG).slice(line.length + 1).replace(/(\/\S* )?pampa> $/, '');
+  // No quedó ningún proceso ni ninguna tubería tomada.
+  m.clean = (why) => {
+    assert.match(m.run('ps'), IDLE, why);
+    assert.match(m.run('ls | cat | cat | wc'), /^\d+ lineas, /, why);
+  };
+  return m;
+}
+
+test('> guarda en un archivo lo que escribe un programa y < se lo da a leer', async () => {
+  const m = await machine();
+  assert.equal(m.run('hola > saludo'), '');
+  assert.equal(m.file('saludo'), HOLA);
+  assert.equal(m.run('wc < saludo'), WC_HOLA);
+  // Con o sin espacios, y en cualquier lugar de la línea.
+  assert.equal(m.run('wc<saludo'), WC_HOLA);
+  assert.equal(m.run('< saludo wc'), WC_HOLA);
+  assert.equal(m.run('hola>otro'), '');
+  assert.equal(m.file('otro'), HOLA);
+  assert.equal(m.run('> tercero hola'), '');
+  assert.equal(m.file('tercero'), HOLA);
+  // Junto con tuberías: < es del primero y > del último.
+  assert.equal(m.run('cat < saludo | wc > cuenta'), '');
+  assert.equal(m.file('cuenta'), WC_HOLA);
+  assert.equal(m.run('wc < saludo > cuenta2'), '');
+  assert.equal(m.file('cuenta2'), WC_HOLA);
+  // Reemplaza lo que había, y los argumentos del programa llegan igual.
+  assert.equal(m.run('escribir nota uno dos'), '');
+  assert.equal(m.run('cat nota > saludo'), '');
+  assert.equal(m.file('saludo'), 'uno dos\n');
+  // Un programa que no escribe nada deja un archivo vacío.
+  assert.equal(m.run('rm otro > vacio'), '');
+  assert.equal(m.file('vacio'), '');
+  assert.equal(m.file('otro'), null);
+  // Con rutas.
+  m.run('mkdir docs');
+  assert.equal(m.run('hola > docs/saludo'), '');
+  assert.equal(m.file('docs/saludo'), HOLA);
+  m.run('cd docs');
+  assert.equal(m.run('wc < saludo > /cuenta3'), '');
+  assert.equal(m.file('cuenta3'), WC_HOLA);
+  m.run('cd');
+  m.clean();
+});
+
+test('guardar -s no dice cuánto guardó, y sin -s sigue diciéndolo', async () => {
+  const m = await machine();
+  assert.equal(m.run('hola | guardar -s uno'), '');
+  assert.equal(m.file('uno'), HOLA);
+  assert.equal(m.run('hola | guardar dos'), '45 bytes guardados\n');
+  assert.equal(m.run('guardar -s tres'), 'uso: PROGRAMA | guardar ARCHIVO\n');
+  assert.equal(m.run('hola | guardar -s'), 'uso: PROGRAMA | guardar ARCHIVO\n');
+  assert.equal(m.file('-s'), null);
+});
+
+test('una línea que no entra en 62 letras no se ejecuta cortada', async () => {
+  const m = await machine({ nota: 'uno\n' });
+  const LONG_LINE = 'la linea pasa de 62 letras y no se ejecuta\n';
+  // Lo que no entra no se muestra: el eco tiene 62 letras.
+  const shown = (typed) => m.command(typed, LONG).slice(63).replace(/pampa> $/, '');
+  // Justo 62 entra.
+  assert.equal(m.run(`escribir f ${'a'.repeat(51)}`), '');
+  assert.equal(m.file('f'), `${'a'.repeat(51)}\n`);
+  // Con 63, cortada sería otra orden (acá, otro texto en el archivo).
+  assert.equal(shown(`escribir f ${'b'.repeat(52)}`), LONG_LINE);
+  assert.equal(m.file('f'), `${'a'.repeat(51)}\n`);
+  // Aunque al pegar variables o sacar barras invertidas quede más corta.
+  m.run('v=x');
+  assert.equal(shown(`escribir f ${'$v '.repeat(17)}\\> ${'c'.repeat(20)}`), LONG_LINE);
+  assert.equal(shown(`rm nota ${' '.repeat(60)}`), LONG_LINE);
+  assert.equal(m.file('nota'), 'uno\n');
+  // Borrando lo que sobra, lo que quedó a la vista se ejecuta.
+  const typed = `escribir f ${'d'.repeat(60)}\b`;
+  assert.equal(m.command(typed, LONG).replace(/pampa> $/, '').split('\n').slice(1).join('\n'), '');
+  assert.equal(m.file('f'), `${'d'.repeat(50)}\n`);
+  assert.match(m.run('hola'), /^Hola desde/);
+});
+
+test('redirección: lo que está mal escrito se avisa y no deja nada colgado', async () => {
+  const m = await machine({ saludo: HOLA });
+  const cases = [
+    ['> f', EMPTY],
+    ['< saludo', EMPTY],
+    ['hola | > f', EMPTY],
+    ['hola >', 'falta el archivo despues de < o >\n'],
+    ['hola > | wc', 'falta el archivo despues de < o >\n'],
+    ['wc <', 'falta el archivo despues de < o >\n'],
+    ['hola > a > b', 'una linea lleva un solo < y un solo >\n'],
+    ['wc < saludo < saludo', 'una linea lleva un solo < y un solo >\n'],
+    ['wc < nada', 'no existe ese archivo\n'],
+    ['ls | cat | cat | wc > f', MANY],
+    ['cat < saludo | cat | cat | wc', MANY],
+    ['cat < saludo | cat | wc > f', MANY],
+  ];
+  for (const [line, want] of cases) {
+    assert.equal(m.run(line), want, line);
+    m.clean(line);
+  }
+  for (const name of ['f', 'a', 'b']) assert.equal(m.file(name), null, name);
+  // Los comandos internos no son programas: no se redirigen.
+  for (const line of ['ayuda > f', 'ps > f', 'noexiste > f', 'noexiste < saludo']) {
+    assert.match(m.run(line), /^no se pudo armar la tuberia/, line);
+    m.clean(line);
+  }
+  // Sobre una carpeta, o desde una.
+  m.run('mkdir docs');
+  assert.equal(m.run('hola > docs'), 'guardar: no se pudo crear ese archivo\n');
+  assert.equal(m.run('wc < docs'), 'no existe ese archivo\n');
+  assert.equal(m.run('ls docs'), '');
+  m.clean('carpeta');
+  // Un programa que no lee su entrada termina igual, sin mensajes de más.
+  assert.equal(m.run('hola < saludo'), HOLA);
+  m.clean('no lee');
+  // El mismo archivo de los dos lados no se rompe.
+  assert.equal(m.run('cat saludo > saludo'), '');
+  assert.equal(m.file('saludo'), HOLA);
+  m.clean('mismo archivo');
+});
+
+test('redirección: un archivo grande pasa entero y Ctrl+C corta', async () => {
+  const big = Array.from({ length: 200 }, (_, i) => `renglon numero ${i} de un archivo largo`).join('\n') + '\n';
+  const m = await machine({ grande: big });
+  assert.equal(m.run('cat grande > copia'), '');
+  assert.equal(m.file('copia'), big);
+  assert.equal(m.run('wc < copia'), `200 lineas, 1400 palabras, ${big.length} bytes\n`);
+  assert.equal(m.run('cat < grande > copia2'), '');
+  assert.equal(m.file('copia2'), big);
+  // Leyendo y escribiendo el mismo: no se pisa un archivo que está abierto.
+  assert.equal(m.run('cat grande > grande'), 'guardar: no se pudo crear ese archivo\n');
+  assert.equal(m.file('grande'), big);
+  m.clean('grande');
+
+  m.mark = m.out.length;
+  for (const ch of 'bucle > nada\n') m.cpu.pushKey(ch.charCodeAt(0));
+  m.cpu.run(3_000_000);
+  m.cpu.pushKey(3);
+  m.until((s) => s.endsWith('pampa> '), LONG);
+  m.clean('Ctrl+C');
+});
+
+test('variables: se guardan, se pegan con $ y se borran', async () => {
+  const m = await machine({ nota: 'uno dos\n' });
+  assert.equal(m.run('vars'), '');
+  assert.equal(m.run('n=nota'), '');
+  assert.equal(m.run('vars'), 'n=nota\n');
+  assert.equal(m.run('cat $n'), 'uno dos\n');
+  assert.equal(m.run('cat $n | wc'), '1 lineas, 2 palabras, 8 bytes\n');
+  assert.equal(m.run('wc < $n > c_$n'), '');
+  assert.equal(m.file('c_nota'), '1 lineas, 2 palabras, 8 bytes\n');
+  // El nombre es la tira más larga de letras, números y guion bajo.
+  assert.equal(m.run('escribir f $n.txt [$n] $n/$n'), '');
+  assert.equal(m.file('f'), 'nota.txt [nota] nota/nota\n');
+  assert.equal(m.run('escribir f a$nx b'), '');
+  assert.equal(m.file('f'), 'a b\n', 'nx no existe: no pega nada');
+  // Un signo que no es de una variable queda como está.
+  assert.equal(m.run('escribir f $ $5 a$ $$n $.'), '');
+  assert.equal(m.file('f'), '$ $5 a$ $nota $.\n');
+  // Reemplazar, usar una adentro de otra, y que el texto lleve espacios.
+  m.run('n=otra cosa');
+  m.run('Dir_2=/docs');
+  m.run('ruta=$Dir_2/$n');
+  assert.equal(m.run('vars'), 'n=otra cosa\nDir_2=/docs\nruta=/docs/otra cosa\n');
+  // Borrar.
+  m.run('n=');
+  assert.equal(m.run('vars'), 'Dir_2=/docs\nruta=/docs/otra cosa\n');
+  assert.equal(m.run('n='), '');
+  assert.equal(m.run('cat $n'), 'uso: cat ARCHIVO\n');
+  // Una variable puede traer el programa, y hasta la tubería.
+  m.run('p=hola');
+  assert.equal(m.run('$p'), HOLA);
+  m.run('t=| wc');
+  assert.equal(m.run('hola $t'), WC_HOLA);
+  // No son variables: un número adelante, o el igual más allá de la primera palabra.
+  assert.equal(m.run('5x=1'), 'no existe ese comando o programa\n');
+  assert.equal(m.run('escribir f a=1'), '');
+  assert.equal(m.file('f'), 'a=1\n');
+  assert.equal(m.run('vars'), 'p=hola\nDir_2=/docs\nruta=/docs/otra cosa\nt=| wc\n');
+});
+
+test('variables: los límites se avisan', async () => {
+  const m = await machine();
+  assert.equal(m.run(`${'n'.repeat(15)}=x`), '');
+  assert.equal(m.run(`${'n'.repeat(16)}=x`), 'el nombre de una variable lleva hasta 15 letras\n');
+  assert.equal(m.run(`v=${'x'.repeat(47)}`), '');
+  assert.equal(m.run(`v=${'y'.repeat(48)}`), 'una variable guarda hasta 47 letras\n');
+  assert.equal(m.run('vars'), `${'n'.repeat(15)}=x\nv=${'x'.repeat(47)}\n`);
+  // La línea con todo pegado tiene que entrar en 62 letras.
+  assert.equal(m.run('escribir f $v 123'), '');
+  assert.equal(m.file('f'), `${'x'.repeat(47)} 123\n`);
+  assert.equal(m.run('escribir f $v 1234'), 'con las variables pegadas la linea pasa de 62 letras\n');
+  assert.equal(m.run('escribir g $v$v'), 'con las variables pegadas la linea pasa de 62 letras\n');
+  assert.equal(m.file('g'), null);
+  assert.equal(m.file('f'), `${'x'.repeat(47)} 123\n`);
+  // Hasta 8.
+  for (let i = 2; i < 8; i++) assert.equal(m.run(`a${i}=${i}`), '');
+  assert.equal(m.run('nueve=9'), 'no quedan variables libres (hasta 8); NOMBRE= borra una\n');
+  assert.equal(m.run('a2=otro'), '', 'cambiar una que ya está no pide lugar');
+  m.run('a3=');
+  assert.equal(m.run('nueve=9'), '');
+  assert.equal(m.run('escribir f $a2 $nueve $a3.'), '');
+  assert.equal(m.file('f'), 'otro 9 .\n');
+});
+
+test('entre comillas o con barra invertida, | < > $ son letras comunes', async () => {
+  const m = await machine();
+  m.run('x=valor');
+  assert.equal(m.run(String.raw`escribir f a \> b \< c \| d \$x`), '');
+  assert.equal(m.file('f'), 'a > b < c | d $x\n');
+  // Las comillas protegen y le llegan al programa, como antes.
+  assert.equal(m.run('escribir f "a > b | c < $x" $x'), '');
+  assert.equal(m.file('f'), '"a > b | c < $x" valor\n');
+  // Una comilla protegida no abre comillas, y otra barra invertida queda como está.
+  assert.equal(m.run(String.raw`escribir f \" > g`), '');
+  assert.equal(m.file('f'), '"\n');
+  assert.equal(m.file('g'), '');
+  assert.equal(m.run(String.raw`escribir f a\b \\ \n`), '');
+  assert.equal(m.file('f'), 'a\\b \\ \\n\n');
+  // En el nombre del archivo de una redirección.
+  assert.equal(m.run(String.raw`hola > a\$b`), '');
+  assert.equal(m.file('a$b'), HOLA);
+  // En una variable.
+  m.run(String.raw`op=\>`);
+  assert.equal(m.run('vars'), 'x=valor\nop=>\n');
+
+  // bd usa < y > en sus condiciones: en una orden suelta van protegidos.
+  m.run('bd crear gente nombre edad');
+  m.run('bd agregar gente Ana 31');
+  m.run('bd agregar gente Luis 27');
+  const ana = 'nombre | edad\nAna    | 31\nfilas: 1\n';
+  assert.equal(m.run(String.raw`bd ver gente donde edad \> 30`), ana);
+  assert.equal(m.run('bd ver gente donde edad ">" 30'), ana);
+  assert.equal(m.run('bd ver gente donde edad ">=" 31'), ana);
+  assert.equal(m.run('bd contar gente donde edad "<" 30'), '1\n');
+  assert.equal(m.run('bd contar gente donde nombre = "Ana"'), '1\n');
+  // Sin proteger es una redirección: lo que diga bd va al archivo "30".
+  assert.equal(m.run('bd ver gente donde edad > 30'), '');
+  assert.match(m.file('30'), /^bd: /);
+  // Adentro de bd, donde no hay shell, se escriben como siempre.
+  assert.match(m.command('bd\nver gente donde edad > 30\nsalir', LONG), /Ana {4}\| 31\nfilas: 1\n/);
+});
+
+test('correr ejecuta los renglones de un archivo', async () => {
+  const guion = [
+    '# deja un saludo y lo cuenta',
+    'quien=saludo',
+    '',
+    'hola > $quien',
+    'wc < $quien',
+    '   ',
+    'mkdir docs',
+    'cd docs',
+    'escribir nota desde el guion',
+    'noexiste',
+    'cat nota',
+  ].join('\n');
+  const m = await machine({
+    guion,
+    crlf: 'hola\r\n# nada\r\nx=1\r\n',
+    anidado: 'hola\ncorrer guion\nhola\n',
+    largo: `hola\nescribir f ${'z'.repeat(70)}\nx=sigue\nhola`,
+    vacio: '',
+  });
+  // No muestra los renglones ni el indicador hasta terminar; un error no lo corta.
+  assert.equal(m.command('correr guion', LONG), `correr guion\n${WC_HOLA}no existe ese comando o programa\ndesde el guion\n/docs pampa> `);
+  assert.equal(m.file('saludo'), HOLA);
+  assert.equal(m.file('docs/nota'), 'desde el guion\n');
+  // Lo que cambió el guion queda: la carpeta y las variables son del shell.
+  assert.equal(m.run('vars'), 'quien=saludo\n');
+  m.run('cd /');
+  assert.equal(m.run('correr crlf'), HOLA);
+  assert.equal(m.run('vars'), 'quien=saludo\nx=1\n');
+  assert.equal(m.run('correr anidado'), `${HOLA}correr: un guion no puede correr otro\n${HOLA}`);
+  // Un renglón que no entra no se ejecuta cortado; el resto sigue.
+  assert.equal(m.run('correr largo'), `${HOLA}correr: un renglon pasa de 62 letras y no se ejecuta\n${HOLA}`);
+  assert.equal(m.file('f'), null);
+  assert.equal(m.run('vars'), 'quien=saludo\nx=sigue\n');
+  assert.equal(m.run('correr vacio'), '');
+  assert.equal(m.run('correr nada'), 'correr: no existe ese archivo\n');
+  assert.equal(m.run('correr'), 'correr: no existe ese archivo\n');
+  assert.equal(m.run('correr docs'), 'correr: no existe ese archivo\n');
+  // Desde el teclado también: los espacios de adelante no cuentan.
+  assert.equal(m.run('   hola'), HOLA);
+  assert.equal(m.run('   '), '');
+  assert.equal(m.run('  # nada'), '');
+  assert.equal(m.run('  y=2'), '');
+  assert.equal(m.run('vars'), 'quien=saludo\nx=sigue\ny=2\n');
+  m.run('y=');
+  // Al terminar suelta el archivo: se puede borrar, y no queda nada abierto.
+  for (let i = 0; i < 10; i++) assert.equal(m.run('correr crlf'), HOLA);
+  assert.equal(m.run('rm guion'), '');
+  assert.equal(m.file('guion'), null);
+  m.clean();
+});
+
+test('un guion se puede escribir con el editor de PampaOS y correrlo', async () => {
+  const m = await machine();
+  const click = (x, y) => {
+    m.cpu.setMouse(x, y, 1);
+    m.cpu.run(2 * TICK);
+    m.cpu.setMouse(x, y, 0);
+    m.cpu.run(2 * TICK);
+  };
+  m.command('bg editor tarea');
+  m.cpu.run(200 * TICK);
+  for (const ch of 'hola > saludo\n# cuenta\nwc < saludo') m.cpu.pushKey(ch.charCodeAt(0));
+  m.cpu.run(300 * TICK);
+  click(28, 22); // el botón Guardar
+  m.cpu.run(300 * TICK);
+  assert.equal(m.file('tarea'), 'hola > saludo\n# cuenta\nwc < saludo');
+  m.cpu.pushKey(ESC);
+  m.cpu.run(10 * TICK);
+  assert.equal(m.run('correr tarea'), WC_HOLA);
+  assert.equal(m.file('saludo'), HOLA);
+});
