@@ -1,0 +1,40 @@
+// guardar ARCHIVO: deja en un archivo lo que le llega por una tuberia.
+//   ls | guardar lista
+
+func principal(args) {
+  var buf[64];          // 64 numeros = 256 bytes
+  var n = 0;
+  var total = 0;
+  var fd;
+  var c;
+  si (byte(args, 0) == 0 || !por_tuberia(0)) {
+    escribir("uso: PROGRAMA | guardar ARCHIVO\n");
+    devolver;
+  }
+  fd = abrir(args, 1);
+  si (fd < 0) {
+    escribir("guardar: no se pudo crear ese archivo\n");
+    devolver;
+  }
+  c = leer_tecla();
+  mientras (c >= 0) {
+    ponerbyte(buf, n, c);
+    n = n + 1;
+    si (n == 256) {
+      si (grabar(fd, buf, n) != n) { n = -1; romper; }
+      total = total + n;
+      n = 0;
+    }
+    c = leer_tecla();
+  }
+  si (n > 0) {
+    si (grabar(fd, buf, n) != n) { n = -1; } sino { total = total + n; }
+  }
+  cerrar(fd);
+  si (n < 0) {
+    escribir("guardar: el disco se lleno\n");
+    devolver;
+  }
+  escribir_num(total);
+  escribir(" bytes guardados\n");
+}

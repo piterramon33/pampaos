@@ -1,39 +1,59 @@
 // wc ARCHIVO: cuenta las lineas, las palabras y los bytes de un archivo.
+// Sin archivo, al final de una tuberia, cuenta lo que le llega: ls | wc
+
+var lineas;
+var palabras;
+var total;
+var en_palabra;
+
+func cuenta(c) {
+  total = total + 1;
+  si (c == '\n') { lineas = lineas + 1; }
+  si (c == ' ' || c == '\n' || c == '\t') {
+    en_palabra = 0;
+  } sino si (!en_palabra) {
+    en_palabra = 1;
+    palabras = palabras + 1;
+  }
+}
 
 func principal(args) {
-  si (byte(args, 0) == 0) {
-    escribir("uso: wc ARCHIVO\n");
-    devolver;
-  }
-  var fd = abrir(args, 0);
-  si (fd < 0) {
-    escribir("no existe ese archivo\n");
-    devolver;
-  }
-
   var buf[64];          // 64 numeros = 256 bytes
-  var lineas = 0;
-  var palabras = 0;
-  var total = 0;
-  var en_palabra = 0;
-  mientras (1) {
-    var n = leer(fd, buf, 256);
-    si (n <= 0) { romper; }
-    var i = 0;
-    mientras (i < n) {
-      var c = byte(buf, i);
-      si (c == '\n') { lineas = lineas + 1; }
-      si (c == ' ' || c == '\n' || c == '\t') {
-        en_palabra = 0;
-      } sino si (!en_palabra) {
-        en_palabra = 1;
-        palabras = palabras + 1;
-      }
-      i = i + 1;
+  var fd;
+  var n;
+  var i;
+  var c;
+  lineas = 0;
+  palabras = 0;
+  total = 0;
+  en_palabra = 0;
+  si (byte(args, 0) == 0) {
+    si (!por_tuberia(0)) {
+      escribir("uso: wc ARCHIVO, o al final de una tuberia: ls | wc\n");
+      devolver;
     }
-    total = total + n;
+    c = leer_tecla();
+    mientras (c >= 0) {
+      cuenta(c);
+      c = leer_tecla();
+    }
+  } sino {
+    fd = abrir(args, 0);
+    si (fd < 0) {
+      escribir("no existe ese archivo\n");
+      devolver;
+    }
+    mientras (1) {
+      n = leer(fd, buf, 256);
+      si (n <= 0) { romper; }
+      i = 0;
+      mientras (i < n) {
+        cuenta(byte(buf, i));
+        i = i + 1;
+      }
+    }
+    cerrar(fd);
   }
-  cerrar(fd);
 
   escribir_num(lineas);
   escribir(" lineas, ");

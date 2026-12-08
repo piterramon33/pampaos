@@ -35,19 +35,19 @@ test('pack arma el archivo del paquete y rechaza lo que paq no podría instalar'
 test('paq lista, instala con sus dependencias y quita', async () => {
   const m = await machine();
   const before = m.names();
-  assert.equal(m.run('paq lista'), 'texto  version 1\njuegos  version 1\nmanual  version 1\n');
+  assert.equal(m.run('paq lista'), 'texto  version 2\njuegos  version 1\nmanual  version 1\n');
   const manual = (await read('os/paquetes/manual.txt')).replace(/\r\n/g, '\n');
   assert.equal(m.run('paq info manual'), `  necesita texto\n  manual.txt  ${manual.length} bytes\n`);
   // manual necesita a texto: primero hay que instalar ese.
   assert.equal(m.run('paq instalar manual'), 'paq: antes hay que instalar texto\n');
   assert.deepEqual(m.names(), before);
-  assert.equal(m.run('paq instalar texto'), 'texto instalado, version 1\n');
+  assert.equal(m.run('paq instalar texto'), 'texto instalado, version 2\n');
   assert.equal(m.run('paq instalar manual'), 'manual instalado, version 1\n');
-  assert.equal(m.run('paq lista'), 'texto  version 1  instalada la 1\njuegos  version 1\nmanual  version 1  instalada la 1\n');
+  assert.equal(m.run('paq lista'), 'texto  version 2  instalada la 2\njuegos  version 1\nmanual  version 1  instalada la 1\n');
   assert.deepEqual(m.names(), [...before, 'buscar', 'cabeza', 'manual.inst', 'manual.txt', 'texto.inst'].sort());
   // Lo instalado es, byte por byte, lo que se compiló.
   assert.deepEqual(m.file('cabeza'), compileProgram('cabeza', await read('os/paquetes/cabeza.pampa')));
-  assert.equal(text(m.file('texto.inst')), `paq texto 1\narchivo cabeza ${m.file('cabeza').length}\narchivo buscar ${m.file('buscar').length}\nfin\n`);
+  assert.equal(text(m.file('texto.inst')), `paq texto 2\narchivo cabeza ${m.file('cabeza').length}\narchivo buscar ${m.file('buscar').length}\nfin\n`);
   assert.equal(m.run('cabeza manual.txt 3'), 'MANUAL DE PAMPAOS\n\nPara empezar\n');
   assert.equal(m.run('buscar juegos manual.txt'), '28:   paq instalar juegos\n29:   paq quitar juegos\n');
   // No se quita un paquete que otro necesita.
@@ -64,7 +64,7 @@ test('lo instalado sigue después de reiniciar', async () => {
   const m = await machine();
   m.run('paq instalar juegos');
   const m2 = await machine({ disk: m.disk });
-  assert.equal(m2.run('paq lista'), 'texto  version 1\njuegos  version 1  instalada la 1\nmanual  version 1\n');
+  assert.equal(m2.run('paq lista'), 'texto  version 2\njuegos  version 1  instalada la 1\nmanual  version 1\n');
   m2.mark = m2.out.length;
   for (const ch of 'piedra\npxaq') m2.cpu.pushKey(ch.charCodeAt(0));
   const out = m2.until((s) => s.endsWith('pampa> '), LONG);

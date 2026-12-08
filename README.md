@@ -41,10 +41,10 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 |---|---|---|---|
 | Emulador de CPU | Hecho | `src/cpu.js`, `src/isa.js` | 32 bits, 16 registros, 42 instrucciones, modo kernel y usuario, interrupciones, protección de memoria por base y límite |
 | Ensamblador | Hecho | `src/asm.js` | Dos pasadas, etiquetas, expresiones, directivas de datos, errores con número de línea |
-| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 40 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
+| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 44 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
 | Planificador de procesos | Hecho | `os/kernel.asm` (`schedule`) | Round-robin con desalojo por temporizador, proceso idle, bloqueo por teclado y por espera |
 | Asignador de memoria | Hecho | `os/kernel.asm` (`kmalloc`, `kfree`) | First-fit con lista de libres ordenada y fusión de bloques contiguos |
-| Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas con argumentos en primer y segundo plano. Falta: tuberías, redirección, variables, guiones |
+| Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas con argumentos en primer y segundo plano, y tuberías de hasta cuatro programas (`ls | buscar paq | wc`). Falta: redirección con `>` y `<`, variables, guiones, historial de órdenes |
 | Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado, temporizador, disco de 1 MB, pantalla de 320x200 con 256 colores, ratón, placa de red, reloj en milisegundos, mando de juegos y cuadro retenido (lo dibujado no se ve hasta que el programa lo presenta). Falta: sonido |
 | Sistema de archivos | En parte | `os/kernel.asm`, `src/pfs.js` | PFS: archivos con nombre en un disco persistente; abrir, leer, escribir, borrar, listar. Falta: carpetas, agregar al final de un archivo, permisos, fechas |
 | Lenguaje y compilador | En parte | `src/pampa.js` | Pampa: enteros, variables, arreglos, funciones con recursión, `si`/`mientras`, textos y llamadas al sistema. Genera código P32. El compilador corre en el navegador o en Node, no dentro de PampaOS. Falta: estructuras, tipos, varios archivos, optimización |
@@ -102,6 +102,16 @@ test/            pruebas (node --test)
 - Una llamada que no puede completarse (leer una tecla, esperar a otro proceso) bloquea al proceso y se repite cuando lo despiertan.
 - Si un proceso comete una falla, el kernel lo termina, avisa por consola y el resto sigue andando.
 - El kernel corre con interrupciones apagadas; una falla dentro del kernel detiene la máquina con un mensaje.
+
+### Las tuberías
+
+`A | B` lanza los dos programas a la vez y hace que lo que A escribe lo lea B. Se pueden encadenar hasta cuatro: `cat notas | buscar pampa | cabeza 5 | wc`.
+
+- **En el kernel** una tubería es una cola de 256 bytes; hay tres. Un proceso lanzado con una tubería de salida no cambia en nada: sigue llamando a `putc` y `puts`, y el kernel manda esos bytes a la cola en vez de a la consola. Con una de entrada, `getc` saca de la cola en vez del teclado. Por eso sirven los programas que ya estaban (`ls`, `fib`, `cat`) sin tocarlos.
+- **Bloqueos.** El que escribe en una cola llena se duerme hasta que el otro lea, y el que lee de una vacía hasta que el otro escriba. Un `puts` que se queda a mitad de un texto sigue después desde donde quedó.
+- **El final.** Cuando ya no queda nadie que escriba, el que lee recibe -1. Si igual vuelve a pedir (un programa pensado para el teclado, que no sabe de finales), el kernel lo termina, para que no quede dando vueltas. Al revés, al que escribe cuando ya no queda nadie que lea también se lo termina: así `ls | cabeza 2` no deja a `ls` colgado.
+- **La shell** crea las tuberías, lanza cada programa con las suyas (`SYS_SPAWNIO`), las suelta y espera a todos. Mientras no las suelta, nadie ve un final falso porque el vecino todavía no arrancó. Si un programa no existe o no entra, termina los que ya había lanzado. Ctrl+C corta la tubería entera.
+- **Programas que leen de una tubería**: `wc`, `cat` y `guardar ARCHIVO` (deja en un archivo lo que le llega: `ls | guardar lista`), y del paquete `texto`, `buscar PALABRA` y `cabeza [N]`. Preguntan con `SYS_PIPED` si su entrada es una tubería; sin tubería y sin archivo dicen cómo se usan en vez de quedarse esperando al teclado. En Pampa: `por_tuberia(0)` y `leer_tecla()`, que devuelve -1 al final.
 
 ### El disco y el sistema de archivos PFS
 
@@ -230,7 +240,7 @@ Un juego necesita cuatro cosas que el sistema no tenía, y cada una es una pieza
 - **El reparto.** El temporizador real le da a cada invitado un turno de 20 mil ciclos. Un invitado que espera no gasta turnos; cuando esperan los dos, espera la máquina.
 - **Si un invitado se rompe** (su kernel falla o se detiene), el hipervisor avisa cuál, por qué y dónde, y el otro sigue.
 
-Las pruebas (`test/hiper.test.js`) corren el mismo guion de 32 órdenes en la máquina sola y en un invitado y exigen la misma salida letra por letra; después cargan invitados hechos a mano que intentan salirse (ventanas más grandes que su memoria, bases que dan la vuelta a los 32 bits, pedidos de disco y de pantalla fuera de su tramo, basura en lugar de un kernel) y revisan que el vecino y el hipervisor queden intactos.
+Las pruebas (`test/hiper.test.js`) corren el mismo guion de 35 órdenes en la máquina sola y en un invitado y exigen la misma salida letra por letra; después cargan invitados hechos a mano que intentan salirse (ventanas más grandes que su memoria, bases que dan la vuelta a los 32 bits, pedidos de disco y de pantalla fuera de su tramo, basura en lugar de un kernel) y revisan que el vecino y el hipervisor queden intactos.
 
 En la página está en una sección aparte: se enciende a pedido y muestra solo la consola.
 
@@ -255,7 +265,7 @@ func principal(args) {
 - Todos los valores son enteros de 32 bits con signo. Un texto entre comillas vale la dirección donde está guardado.
 - `var x = 1;` define una variable y `var t[10];` un arreglo de números (`t[i]`). Hay variables globales y locales.
 - Control: `si` / `sino`, `mientras`, `romper`, `continuar`, `devolver`. `&&` y `||` no evalúan el lado derecho si no hace falta.
-- Funciones que trae el lenguaje: `escribir`, `escribir_num`, `escribir_car`, `leer_tecla`, `byte`, `ponerbyte`, `abrir`, `leer`, `grabar`, `cerrar`, `borrar`, `renombrar`, `entrada_dir`, `disco_libre`, `tics`, `pid`, `ejecutar`, `esperar`, `matar`, `ceder`, `memoria_libre`, `salir`, las de la pantalla: `pantalla`, `rect`, `punto`, `texto`, `raton`, y las de ventanas: `ventana`, `vrect`, `vtexto`, `boton`, `evento`, `teclas`, `cerrar_ventana`.
+- Funciones que trae el lenguaje: `escribir`, `escribir_num`, `escribir_car`, `leer_tecla`, `por_tuberia`, `byte`, `ponerbyte`, `abrir`, `leer`, `grabar`, `cerrar`, `borrar`, `renombrar`, `entrada_dir`, `disco_libre`, `tics`, `pid`, `ejecutar`, `esperar`, `matar`, `ceder`, `memoria_libre`, `salir`, las de la pantalla: `pantalla`, `rect`, `punto`, `texto`, `raton`, y las de ventanas: `ventana`, `vrect`, `vtexto`, `boton`, `evento`, `teclas`, `cerrar_ventana`.
 - El compilador (`src/pampa.js`) tiene tres pasos: separa el texto en símbolos, arma el árbol del programa y genera ensamblador de P32, que pasa por el ensamblador de siempre. Los errores dicen la línea.
 - Cada función controla al entrar que quede pila: una recursión sin fin termina con un mensaje en lugar de pisar el programa.
 
@@ -309,5 +319,9 @@ func principal(args) {
 - De lo que un invitado escribe sin que se lo vea se guardan los últimos 2048 caracteres. De la pantalla gráfica no se guarda nada: al volver se ve desde el cuadro siguiente que presente.
 - Un hipervisor no puede correr adentro de otro: el invitado no ve el bit `TW`.
 - En la página, la máquina del hipervisor no tiene pantalla gráfica ni guarda sus discos.
+- Una tubería une hasta cuatro programas del disco. Los comandos internos de la shell (`ps`, `ayuda`, `mem`…) y `bg` no pueden ir en una. No hay redirección con `>` ni `<`: para dejar la salida en un archivo está `guardar`.
+- Cualquier barra en la orden arma una tubería: no hay comillas, así que `escribir nota a | b` no guarda ese texto. `cat x | guardar x`, sobre el mismo archivo, se rechaza y el archivo queda como estaba.
+- Por una tubería va todo lo que el programa escribe, también sus mensajes de error (no hay una salida aparte para errores). Lo que escribe el kernel (el aviso de una falla, `^C`) va siempre a la consola.
+- Un programa de pantalla o con ventana no tiene sentido en una tubería: lo que dibuja no pasa por ella.
 - La consola solo maneja ASCII.
 - Con la pestaña del navegador oculta, la máquina queda en pausa.

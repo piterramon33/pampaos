@@ -769,7 +769,7 @@ const ROADMAP = [
   ['done', 'Kernel en ensamblador'],
   ['done', 'Planificador de procesos'],
   ['done', 'Asignador de memoria'],
-  ['partial', 'Shell (comandos y argumentos; sin tuberías)'],
+  ['partial', 'Shell (comandos, argumentos y tuberías; sin redirección, variables ni guiones)'],
   ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco, pantalla, ratón)'],
   ['partial', 'Sistema de archivos (sin carpetas todavía)'],
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],

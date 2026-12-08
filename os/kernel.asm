@@ -126,7 +126,23 @@
 .equ P_NAME,    84            ; nombre del programa, 20 bytes
 .equ P_WAIT,    104           ; tic en que vence su espera de red, o 0
 .equ P_SLEEP,   108           ; milisegundo en que se despierta, o 0
-.equ P_SIZE,    112
+.equ P_IN,      112           ; tuberia de la que lee en lugar del teclado, o 0
+.equ P_OUT,     116           ; tuberia a la que escribe en lugar de la consola, o 0
+.equ P_EOF,     120           ; ya se le aviso que su entrada termino
+.equ P_PUTS,    124           ; bytes ya entregados de un puts que quedo a medias
+.equ P_SIZE,    128
+
+; Tuberias: lo que un proceso escribe lo lee otro.
+.equ NPIPE,     3
+.equ PIPE_BUF,  256           ; bytes en espera (potencia de 2)
+.equ PI_USED,   0
+.equ PI_OWNER,  4             ; PCB del que la creo, hasta que la suelta
+.equ PI_READERS, 8            ; procesos que leen de ella
+.equ PI_WRITERS, 12           ; y que escriben
+.equ PI_HEAD,   16
+.equ PI_COUNT,  20
+.equ PI_BUF,    24
+.equ PI_SIZE,   280
 
 .equ SPR_MAX,   32            ; lado maximo de un dibujo (sprite)
 .equ SPR_SCALE, 4             ; escala maxima
@@ -378,9 +394,11 @@ kbd_ctrlc:
     MOV r9, r0
     LW r2, [r9+P_STATE]
     CMPI r2, ST_FREE
-    JEQ kbd_wake
+    JEQ kbd_pipes
     MOV r1, r9
     CALL proc_free
+kbd_pipes:
+    CALL pipe_kill_all        ; si era una tuberia, se va entera
     LI r1, str_ctrlc
     CALL kputs
 kbd_wake:
@@ -506,6 +524,14 @@ sys_entry:
     JEQ sys_sleep
     CMPI r0, SYS_FLIP
     JEQ sys_flip
+    CMPI r0, SYS_PIPE
+    JEQ sys_pipe
+    CMPI r0, SYS_SPAWNIO
+    JEQ sys_spawnio
+    CMPI r0, SYS_PCLOSE
+    JEQ sys_pclose
+    CMPI r0, SYS_PIPED
+    JEQ sys_piped
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -532,11 +558,17 @@ sys_exit:
     JMP schedule
 
 sys_putc:
+    LW r9, [r8+P_OUT]
+    CMPI r9, 0
+    JNE pipe_putc
     LI r3, CONSOLE
     SB r1, [r3]
     JMP sys_ok
 
 sys_getc:
+    LW r9, [r8+P_IN]
+    CMPI r9, 0
+    JNE pipe_getc
     LI r3, wm_focus           ; mientras una ventana tiene el teclado,
     LW r3, [r3]               ; la terminal espera
     CMPI r3, 0
@@ -559,6 +591,11 @@ sys_getpid:
 
 ; spawn: r1 = nombre del programa, r2 = argumentos (o 0)
 sys_spawn:
+    LI r4, spio_in            ; sin tuberias: teclado y consola
+    LI r3, 0
+    SW r3, [r4]
+    SW r3, [r4+4]
+sys_spawn_any:
     MOV r9, r2
     CALL get_name
     CMPI r0, 0
@@ -578,9 +615,35 @@ sys_spawn_go:
     LI r1, namebuf
     LI r2, argbuf
     CALL spawn_by_name
+    CMPI r0, 0
+    JLT sys_ret
+    MOV r9, r0                ; el proceso nuevo queda unido a sus tuberias
+    MOV r1, r0
+    CALL pcb_of
+    LI r4, spio_in
+    LW r5, [r4]
+    SW r5, [r0+P_IN]
+    CMPI r5, 0
+    JEQ sys_spawn_out
+    LW r6, [r5+PI_READERS]
+    ADDI r6, r6, 1
+    SW r6, [r5+PI_READERS]
+sys_spawn_out:
+    LW r5, [r4+4]
+    SW r5, [r0+P_OUT]
+    CMPI r5, 0
+    JEQ sys_spawn_end
+    LW r6, [r5+PI_WRITERS]
+    ADDI r6, r6, 1
+    SW r6, [r5+PI_WRITERS]
+sys_spawn_end:
+    MOV r0, r9
     JMP sys_ret
 
 sys_puts:
+    LW r9, [r8+P_OUT]
+    CMPI r9, 0
+    JNE pipe_puts
     LW r4, [r8+P_BASE]
     LW r5, [r8+P_LIMIT]
     LI r6, CONSOLE
@@ -594,6 +657,321 @@ sys_puts_loop:
     SB r3, [r6]
     ADDI r1, r1, 1
     JMP sys_puts_loop
+
+; ------------------------------------------------------------
+; Tuberias
+; ------------------------------------------------------------
+; Una tuberia es una cola de PIPE_BUF bytes. Un proceso creado con
+; SYS_SPAWNIO puede tenerla como salida (lo que escribe con putc y puts va
+; a la cola) o como entrada (getc saca de la cola en lugar del teclado).
+; El que escribe en una cola llena y el que lee de una vacia se bloquean.
+; Cuando ya nadie escribe, el que lee recibe -1; si vuelve a pedir, se lo
+; termina. Al que escribe sin que nadie lea se lo termina.
+
+; pipe_of: r1 = numero (1 a NPIPE) -> r0 = la tuberia, o 0 si no hay tal
+pipe_of:
+    CMPI r1, 1
+    JLT pipe_of_bad
+    CMPI r1, NPIPE
+    JGT pipe_of_bad
+    ADDI r0, r1, -1
+    LI r2, PI_SIZE
+    MUL r0, r0, r2
+    LI r2, pipe_table
+    ADD r0, r0, r2
+    LW r2, [r0+PI_USED]
+    CMPI r2, 0
+    JEQ pipe_of_bad
+    RET
+pipe_of_bad:
+    LI r0, 0
+    RET
+
+; pipe: crea una tuberia; devuelve su numero o -1
+sys_pipe:
+    LI r4, pipe_table
+    LI r5, 1
+sys_pipe_loop:
+    LW r6, [r4+PI_USED]
+    CMPI r6, 0
+    JEQ sys_pipe_found
+    ADDI r4, r4, PI_SIZE
+    ADDI r5, r5, 1
+    CMPI r5, NPIPE
+    JLE sys_pipe_loop
+    JMP sys_err
+sys_pipe_found:
+    LI r6, 1
+    SW r6, [r4+PI_USED]
+    SW r8, [r4+PI_OWNER]
+    LI r6, 0
+    SW r6, [r4+PI_READERS]
+    SW r6, [r4+PI_WRITERS]
+    SW r6, [r4+PI_HEAD]
+    SW r6, [r4+PI_COUNT]
+    MOV r0, r5
+    JMP sys_ret
+
+; pclose: r1 = tuberia. El que la creo la suelta: desde ahi vive mientras
+; alguien la use, y recien entonces el que lee puede ver el final.
+sys_pclose:
+    CALL pipe_of
+    CMPI r0, 0
+    JEQ sys_err
+    LW r2, [r0+PI_OWNER]
+    CMP r2, r8
+    JNE sys_err
+    LI r2, 0
+    SW r2, [r0+PI_OWNER]
+    CALL pipe_gc
+    CALL wake_all
+    JMP sys_ok
+
+; spawnio: como spawn, con r3 = entrada + 256 * salida (numeros de tuberia
+; creadas por este proceso; 0 = el teclado o la consola).
+sys_spawnio:
+    MOV r9, r1
+    MOV r10, r2
+    LI r11, 0
+    LI r12, 0
+    LI r4, 255
+    AND r1, r3, r4
+    CMPI r1, 0
+    JEQ sys_spawnio_out
+    CALL pipe_of
+    CMPI r0, 0
+    JEQ sys_err
+    LW r2, [r0+PI_OWNER]
+    CMP r2, r8
+    JNE sys_err
+    MOV r11, r0
+sys_spawnio_out:
+    LI r4, 256
+    DIV r1, r3, r4
+    CMPI r1, 0
+    JEQ sys_spawnio_go
+    CALL pipe_of
+    CMPI r0, 0
+    JEQ sys_err
+    LW r2, [r0+PI_OWNER]
+    CMP r2, r8
+    JNE sys_err
+    MOV r12, r0
+sys_spawnio_go:
+    LI r4, spio_in
+    SW r11, [r4]
+    SW r12, [r4+4]
+    MOV r1, r9
+    MOV r2, r10
+    JMP sys_spawn_any
+
+; piped: r1 = 0 pregunta por la entrada, otro valor por la salida.
+; Devuelve 1 si es una tuberia.
+sys_piped:
+    LW r0, [r8+P_IN]
+    CMPI r1, 0
+    JEQ sys_piped_ret
+    LW r0, [r8+P_OUT]
+sys_piped_ret:
+    CMPI r0, 0
+    JEQ sys_ret
+    LI r0, 1
+    JMP sys_ret
+
+; pipe_put: r9 = tuberia, r1 = byte. Devuelve en r0: 0 entro, 1 esta
+; llena, 2 ya no la lee nadie. Conserva r1 y de r7 en adelante.
+pipe_put:
+    LW r2, [r9+PI_READERS]
+    CMPI r2, 0
+    JNE pipe_put_room
+    LW r2, [r9+PI_OWNER]      ; el que la creo todavia puede darle un lector
+    CMPI r2, 0
+    JNE pipe_put_room
+    LI r0, 2
+    RET
+pipe_put_room:
+    LW r2, [r9+PI_COUNT]
+    CMPI r2, PIPE_BUF
+    JLT pipe_put_do
+    LI r0, 1
+    RET
+pipe_put_do:
+    LW r3, [r9+PI_HEAD]
+    ADD r3, r3, r2
+    LI r0, PIPE_BUF-1
+    AND r3, r3, r0
+    ADD r3, r3, r9
+    SB r1, [r3+PI_BUF]
+    ADDI r3, r2, 1
+    SW r3, [r9+PI_COUNT]
+    LI r0, 0
+    CMPI r2, 0                ; estaba vacia: puede haber alguien esperando
+    JNE pipe_put_ret
+    CALL wake_all
+pipe_put_ret:
+    RET
+
+pipe_putc:
+    CALL pipe_put
+    CMPI r0, 0
+    JEQ sys_ok
+    CMPI r0, 1
+    JEQ block_retry
+pipe_broken:                  ; termina al proceso sin decir nada
+    MOV r1, r8
+    CALL proc_free
+    CALL wake_all
+    JMP schedule
+
+pipe_puts:
+    MOV r11, r1               ; r11 = el texto; r10 = por donde va,
+    LW r10, [r8+P_PUTS]       ; contando lo que entro antes de bloquearse
+    ADD r10, r10, r11
+pipe_puts_loop:
+    LW r5, [r8+P_LIMIT]
+    CMP r10, r5
+    JGEU pipe_puts_end
+    LW r4, [r8+P_BASE]
+    ADD r2, r4, r10
+    LB r1, [r2]
+    CMPI r1, 0
+    JEQ pipe_puts_end
+    CALL pipe_put
+    CMPI r0, 0
+    JNE pipe_puts_stop
+    ADDI r10, r10, 1
+    JMP pipe_puts_loop
+pipe_puts_end:
+    LI r2, 0
+    SW r2, [r8+P_PUTS]
+    JMP sys_ok
+pipe_puts_stop:
+    CMPI r0, 2
+    JEQ pipe_broken
+    SUB r10, r10, r11         ; al despertar sigue desde donde quedo
+    SW r10, [r8+P_PUTS]
+    JMP block_retry
+
+pipe_getc:
+    LW r2, [r9+PI_COUNT]
+    CMPI r2, 0
+    JEQ pipe_getc_empty
+    LW r3, [r9+PI_HEAD]
+    ADD r4, r3, r9
+    LB r0, [r4+PI_BUF]
+    LI r4, 255
+    AND r0, r0, r4
+    ADDI r3, r3, 1
+    LI r4, PIPE_BUF-1
+    AND r3, r3, r4
+    SW r3, [r9+PI_HEAD]
+    ADDI r3, r2, -1
+    SW r3, [r9+PI_COUNT]
+    CMPI r2, PIPE_BUF         ; estaba llena: puede haber alguien esperando
+    JNE sys_ret
+    CALL wake_all
+    JMP sys_ret
+pipe_getc_empty:
+    LW r2, [r9+PI_WRITERS]
+    CMPI r2, 0
+    JNE block_retry
+    LW r2, [r9+PI_OWNER]      ; el que la creo todavia puede darle un escritor
+    CMPI r2, 0
+    JNE block_retry
+    LW r2, [r8+P_EOF]
+    CMPI r2, 0
+    JNE pipe_broken           ; ya se le aviso y siguio pidiendo
+    LI r2, 1
+    SW r2, [r8+P_EOF]
+    JMP sys_err
+
+; pipe_gc: libera las tuberias que ya no tienen a nadie.
+pipe_gc:
+    LI r4, pipe_table
+    LI r5, NPIPE
+pipe_gc_loop:
+    LW r6, [r4+PI_OWNER]
+    CMPI r6, 0
+    JNE pipe_gc_next
+    LW r6, [r4+PI_READERS]
+    CMPI r6, 0
+    JNE pipe_gc_next
+    LW r6, [r4+PI_WRITERS]
+    CMPI r6, 0
+    JNE pipe_gc_next
+    SW r6, [r4+PI_USED]
+pipe_gc_next:
+    ADDI r4, r4, PI_SIZE
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE pipe_gc_loop
+    RET
+
+; pipe_drop: r1 = PCB que termina. Suelta sus puntas y las tuberias que
+; habia creado. Conserva r1.
+pipe_drop:
+    LW r4, [r1+P_IN]
+    CMPI r4, 0
+    JEQ pipe_drop_out
+    LW r5, [r4+PI_READERS]
+    ADDI r5, r5, -1
+    SW r5, [r4+PI_READERS]
+    LI r5, 0
+    SW r5, [r1+P_IN]
+pipe_drop_out:
+    LW r4, [r1+P_OUT]
+    CMPI r4, 0
+    JEQ pipe_drop_own
+    LW r5, [r4+PI_WRITERS]
+    ADDI r5, r5, -1
+    SW r5, [r4+PI_WRITERS]
+    LI r5, 0
+    SW r5, [r1+P_OUT]
+pipe_drop_own:
+    LI r4, pipe_table
+    LI r5, NPIPE
+pipe_drop_loop:
+    LW r6, [r4+PI_OWNER]
+    CMP r6, r1
+    JNE pipe_drop_next
+    LI r6, 0
+    SW r6, [r4+PI_OWNER]
+pipe_drop_next:
+    ADDI r4, r4, PI_SIZE
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE pipe_drop_loop
+    JMP pipe_gc
+
+; pipe_kill_all: termina a todos los procesos unidos a una tuberia.
+pipe_kill_all:
+    PUSH r9
+    PUSH r10
+    LI r9, proc_table
+    LI r10, NPROC
+pipe_kill_loop:
+    LW r2, [r9+P_STATE]
+    CMPI r2, ST_FREE
+    JEQ pipe_kill_next
+    LW r2, [r9+P_IN]
+    LW r3, [r9+P_OUT]
+    OR r2, r2, r3
+    CMPI r2, 0
+    JEQ pipe_kill_next
+    PUSH r9
+    PUSH r10
+    MOV r1, r9
+    CALL proc_free
+    POP r10
+    POP r9
+pipe_kill_next:
+    ADDI r9, r9, P_SIZE
+    ADDI r10, r10, -1
+    CMPI r10, 0
+    JNE pipe_kill_loop
+    POP r10
+    POP r9
+    RET
 
 sys_wait:
     CMPI r1, NPROC
@@ -3317,6 +3695,7 @@ proc_free_pnext:
     JNE proc_free_nopad
     SW r6, [r4]
 proc_free_nopad:
+    CALL pipe_drop
     LW r1, [r1+P_BASE]
     CALL kfree
     POP r1
@@ -3434,6 +3813,11 @@ spawn_init:
     ADDI r2, r10, P_NAME
     LI r3, NAME_MAX-1
     CALL strncpy
+    LI r1, 0
+    SW r1, [r10+P_IN]
+    SW r1, [r10+P_OUT]
+    SW r1, [r10+P_EOF]
+    SW r1, [r10+P_PUTS]
     LI r1, 3
     SW r1, [r10+P_STATUS]     ; modo usuario con interrupciones
     LI r1, ST_READY
@@ -3670,6 +4054,8 @@ wm_drag:    .word 0           ; ventana que se esta arrastrando, o 0
 wm_dx:      .word 0           ; donde la agarro el raton
 wm_dy:      .word 0
 wm_focus:   .word 0           ; ventana que tiene el teclado, o 0 (la terminal)
+spio_in:    .word 0, 0        ; tuberias de entrada y salida del proceso que se esta creando
+pipe_table: .space NPIPE*PI_SIZE
 net_next:   .word 127         ; ultimo puerto que eligio el kernel
 net_buf:    .space 256        ; la trama que entra o sale
 net_ports:  .space NPORT*N_SIZE

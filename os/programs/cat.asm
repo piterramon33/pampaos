@@ -1,4 +1,5 @@
 ; cat ARCHIVO: muestra el contenido de un archivo.
+; Sin archivo, en una tuberia, pasa lo que le llega: ls | cat
 .include "os/lib/sys.inc"
 
 .equ CHUNK, 256
@@ -6,7 +7,7 @@
     MOV r8, r1                ; r8 = nombre del archivo
     LB r2, [r8]
     CMPI r2, 0
-    JEQ usage
+    JEQ piped
     MOV r1, r8
     LI r2, 0
     LI r0, SYS_OPEN
@@ -34,6 +35,20 @@ close:
     LI r0, SYS_CLOSE
     SYSCALL
     JMP exit
+piped:                        ; sin archivo: copia su entrada, si es una tuberia
+    LI r1, 0
+    LI r0, SYS_PIPED
+    SYSCALL
+    CMPI r0, 0
+    JEQ usage
+piped_loop:
+    LI r0, SYS_GETC
+    SYSCALL
+    CMPI r0, 0
+    JLT exit
+    MOV r1, r0
+    CALL u_putc
+    JMP piped_loop
 usage:
     LI r1, s_usage
     CALL u_puts

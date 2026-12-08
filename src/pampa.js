@@ -67,6 +67,7 @@ const SYSCALLS = {
   red_recibir: [33, 3],
   red_origen: [34, 0],
   mando: [36, 1],
+  por_tuberia: [43, 1],
   milis: [37, 0],
   dormir: [38, 1],
   presentar: [39, 1],

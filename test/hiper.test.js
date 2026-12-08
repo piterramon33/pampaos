@@ -120,6 +120,7 @@ const SCRIPT = [
   'cifra cerrar mate otra otra.cif', 'cifra abrir mate otra.cif otra2', 'cat otra2', 'cifra abrir malo otra.cif x',
   'bd crear gente nombre edad', 'bd agregar gente Ana 31', 'bd agregar gente Luis 27', 'bd ver gente donde edad > 30',
   'vc', 'paq lista', 'paq instalar juegos', 'ls', 'navegador 2/', 'noexiste',
+  'ls | wc', 'cat otra2 | cat | wc', 'ls | noexiste',
 ];
 const EXTRA = {
   cero: String.raw`func principal() { var a = 0; escribir("divido\n"); escribir_num(7 / a); escribir("no\n"); }`,

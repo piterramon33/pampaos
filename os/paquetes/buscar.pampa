@@ -1,5 +1,16 @@
 // buscar PALABRA ARCHIVO: muestra los renglones que tienen esa palabra,
 // con su numero. Mira hasta 119 letras de cada renglon.
+// Sin archivo, en una tuberia, busca en lo que le llega: ls | buscar paq
+
+var fd;
+
+// Lee un byte del archivo o de la tuberia; -1 cuando no hay mas.
+func otro() {
+  var b[1];
+  si (fd < 0) { devolver leer_tecla(); }
+  si (leer(fd, b, 1) != 1) { devolver -1; }
+  devolver byte(b, 0);
+}
 
 var lin[30];
 
@@ -16,27 +27,27 @@ func contiene(texto, palabra) {
 }
 
 func principal(args) {
-  var b[1];
   var i = 0;
   var n = 1;
-  var hay;
-  var fd = -1;
+  var c = 0;
+  var con_archivo = 0;
+  fd = -1;
   mientras (byte(args, i) != 0 && byte(args, i) != ' ') { i = i + 1; }
   si (byte(args, i) == ' ' && i > 0) {
     ponerbyte(args, i, 0);
+    con_archivo = 1;
     fd = abrir(args + i + 1, 0);
   }
-  si (fd < 0) {
-    escribir("uso: buscar PALABRA ARCHIVO\n");
+  si (fd < 0 && (i == 0 || con_archivo || !por_tuberia(0))) {
+    escribir("uso: buscar PALABRA ARCHIVO, o en una tuberia: ls | buscar PALABRA\n");
     devolver;
   }
-  hay = 1;
-  mientras (hay) {
+  mientras (c >= 0) {
     i = 0;
-    hay = leer(fd, b, 1);
-    mientras (hay == 1 && byte(b, 0) != 10) {
-      si (i < 119) { ponerbyte(lin, i, byte(b, 0)); i = i + 1; }
-      hay = leer(fd, b, 1);
+    c = otro();
+    mientras (c >= 0 && c != 10) {
+      si (i < 119) { ponerbyte(lin, i, c); i = i + 1; }
+      c = otro();
     }
     ponerbyte(lin, i, 0);
     si (contiene(lin, args)) {
@@ -47,5 +58,5 @@ func principal(args) {
     }
     n = n + 1;
   }
-  cerrar(fd);
+  si (fd >= 0) { cerrar(fd); }
 }

@@ -330,7 +330,7 @@ test('la ayuda de la shell se muestra entera', async () => {
   const m = await boot();
   const out = m.command('ayuda');
   assert.match(out, /Comandos internos:/);
-  assert.match(out, /dibujo +pintar con el raton en la pantalla grafica\n(.*\n){3}  bg editor ARCHIVO .*\n(.*\n){2}  paq lista .*\n  bd  .*\n  resumen ARCHIVO .*\n  cifra .*\n  cadena .*\nJuegos .*\n  tero .*\nRed .*\n  navegador 2\/ .*\n  bg servidor .*\nCtrl\+C corta el programa en primer plano\.\npampa> $/);
+  assert.match(out, /dibujo +pintar con el raton en la pantalla grafica\n(.*\n){3}  bg editor ARCHIVO .*\n(.*\n){2}  paq lista .*\n  bd  .*\n  resumen ARCHIVO .*\n  cifra .*\n  cadena .*\nTuberias: .*\n  ls \| wc .*\n  ls \| guardar lista .*\nJuegos .*\n  tero .*\nRed .*\n  navegador 2\/ .*\n  bg servidor .*\nCtrl\+C corta el programa en primer plano\.\npampa> $/);
 });
 
 // --- Programas del sistema escritos en Pampa --------------------------------

@@ -62,3 +62,11 @@
 .equ SYS_MILLIS, 37   ; devuelve los milisegundos desde que arranco la maquina
 .equ SYS_SLEEP, 38    ; r1 = milisegundos que duerme el proceso (hasta 60000)
 .equ SYS_FLIP, 39     ; r1 = 1 muestra lo dibujado y retiene ese cuadro hasta la proxima; 0 pantalla en vivo
+
+; Tuberias. Un proceso con una tuberia de salida escribe en ella con SYS_PUTC y SYS_PUTS en lugar de la
+; consola; con una de entrada, SYS_GETC saca de ella en lugar del teclado y devuelve -1 cuando ya no
+; queda nada ni nadie que escriba (si vuelve a pedir, se lo termina).
+.equ SYS_PIPE, 40     ; crea una tuberia; devuelve su numero (de 1 a 3) o -1
+.equ SYS_SPAWNIO, 41  ; como SYS_SPAWN, con r3 = entrada + 256 * salida (tuberias creadas por este proceso; 0 = teclado o consola)
+.equ SYS_PCLOSE, 42   ; r1 = tuberia: el que la creo la suelta, despues de crear los procesos que la usan
+.equ SYS_PIPED, 43    ; r1 = 0 la entrada, 1 la salida: devuelve 1 si es una tuberia, 0 si es el teclado o la consola
