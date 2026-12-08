@@ -1,6 +1,8 @@
 // guardar ARCHIVO: deja en un archivo lo que le llega por una tuberia.
 //   ls | guardar lista
 // Con -s adelante no dice cuanto guardo: asi lo usa el shell para "ls > lista".
+// Con -a agrega al final de lo que el archivo ya tiene, tambien sin decir
+// nada: es el "ls >> lista" del shell.
 
 func principal(args) {
   var buf[64];          // 64 numeros = 256 bytes
@@ -9,16 +11,21 @@ func principal(args) {
   var fd;
   var c;
   var callado = 0;
-  si (byte(args, 0) == '-' && byte(args, 1) == 's' && byte(args, 2) == ' ') {
-    callado = 1;
-    args = args + 3;
+  var modo = 1;
+  si (byte(args, 0) == '-' && (byte(args, 1) == 's' || byte(args, 1) == 'a')) {
+    si (byte(args, 2) == ' ') {
+      callado = 1;
+      si (byte(args, 1) == 'a') { modo = 2; }
+      args = args + 3;
+    } sino si (byte(args, 2) == 0) {
+      args = args + 2;
+    }
   }
-  si (byte(args, 0) == '-' && byte(args, 1) == 's' && byte(args, 2) == 0) { args = args + 2; }
   si (byte(args, 0) == 0 || !por_tuberia(0)) {
     escribir("uso: PROGRAMA | guardar ARCHIVO\n");
     devolver;
   }
-  fd = abrir(args, 1);
+  fd = abrir(args, modo);
   si (fd < 0) {
     escribir("guardar: no se pudo crear ese archivo\n");
     devolver;

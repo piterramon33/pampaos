@@ -123,6 +123,7 @@ const SCRIPT = [
   'ls | wc', 'cat otra2 | cat | wc', 'ls | noexiste',
   'mkdir docs', 'escribir docs/nota adentro', 'cd docs', 'ls | wc', 'mv nota /nota2', 'cd /', 'rm docs', 'ls',
   'hola > saludo', 'wc < saludo', 'q=saludo', 'cat $q | wc', 'vars',
+  'hola >> saludo', 'wc < saludo',
 ];
 const EXTRA = {
   cero: String.raw`func principal() { var a = 0; escribir("divido\n"); escribir_num(7 / a); escribir("no\n"); }`,

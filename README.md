@@ -21,7 +21,7 @@ Programas escritos en Pampa, el lenguaje propio: `fib`, `wc nota`, `adivina`. De
 
 Base de datos: `bd crear gente nombre edad`, `bd agregar gente Ana 31`, `bd ver gente donde edad \> 30` (la barra invertida es para que el shell no tome el `>` por una redirección). Con `bd` solo se entra a escribir órdenes hasta `salir`, y ahí el `>` va sin nada.
 
-El shell: `hola > saludo` guarda en un archivo lo que escribe un programa y `wc < saludo` se lo da a leer; `d=saludo` guarda una variable y `cat $d` la usa; `correr ARCHIVO` ejecuta los renglones de un archivo.
+El shell: `hola > saludo` guarda en un archivo lo que escribe un programa y `wc < saludo` se lo da a leer; `hola >> saludo` lo agrega al final; `d=saludo` guarda una variable y `cat $d` la usa; `correr ARCHIVO` ejecuta los renglones de un archivo.
 
 Red: en la página corre una segunda máquina con un servidor web. `navegador 2/` la visita; adentro, un número sigue un enlace, `atras` vuelve y `salir` termina. Para servir desde la tuya: `bg servidor` y `navegador 1/`.
 
@@ -46,9 +46,9 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 | Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 47 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
 | Planificador de procesos | Hecho | `os/kernel.asm` (`schedule`) | Round-robin con desalojo por temporizador, proceso idle, bloqueo por teclado y por espera |
 | Asignador de memoria | Hecho | `os/kernel.asm` (`kmalloc`, `kfree`) | First-fit con lista de libres ordenada y fusión de bloques contiguos |
-| Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas con argumentos en primer y segundo plano, tuberías de hasta cuatro programas (`ls | buscar paq | wc`), redirección con `>` y `<`, variables (`d=nota`, `$d`) y guiones (`correr ARCHIVO`). Falta: historial de órdenes, `>>`, condiciones y bucles en los guiones, argumentos para un guion, códigos de salida, variables que hereden los programas |
+| Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas con argumentos en primer y segundo plano, tuberías de hasta cuatro programas (`ls | buscar paq | wc`), redirección con `>`, `>>` y `<`, variables (`d=nota`, `$d`) y guiones (`correr ARCHIVO`). Falta: historial de órdenes, condiciones y bucles en los guiones, argumentos para un guion, códigos de salida, variables que hereden los programas |
 | Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado, temporizador, disco de 1 MB, pantalla de 320x200 con 256 colores, ratón, placa de red, reloj en milisegundos, mando de juegos y cuadro retenido (lo dibujado no se ve hasta que el programa lo presenta). Falta: sonido |
-| Sistema de archivos | En parte | `os/kernel.asm`, `src/pfs.js` | PFS: archivos y carpetas en un disco persistente; abrir, leer, escribir, borrar, renombrar, mover y listar, con rutas y una carpeta actual por proceso. Falta: agregar al final de un archivo, permisos, fechas, enlaces, borrar una carpeta con lo que tiene adentro |
+| Sistema de archivos | En parte | `os/kernel.asm`, `src/pfs.js` | PFS: archivos y carpetas en un disco persistente; abrir, leer, escribir desde cero o agregando al final, borrar, renombrar, mover y listar, con rutas y una carpeta actual por proceso. Falta: escribir en el medio de un archivo o moverse por él, permisos, fechas, enlaces, borrar una carpeta con lo que tiene adentro |
 | Lenguaje y compilador | En parte | `src/pampa.js` | Pampa: enteros, variables, arreglos, funciones con recursión, `si`/`mientras`, textos y llamadas al sistema. Genera código P32. El compilador corre en el navegador o en Node, no dentro de PampaOS. Falta: estructuras, tipos, varios archivos, optimización |
 | Gestor de ventanas | En parte | `os/kernel.asm` (`wm_*`) | Hasta 6 ventanas con marco y título, cada una con su propia superficie. Se arrastran, un clic las trae al frente y se cierran con su botón. Una ventana puede pedir el teclado. Falta: cambiar de tamaño, minimizar, puntero propio |
 | Kit de interfaz | En parte | `os/kernel.asm` (`sys_wbutton`, `sys_wevent`) | Botones, texto y eventos de clic y de teclado, usables desde Pampa. Falta: cuadros de texto, listas, menús, que el botón se vea apretado |
@@ -117,9 +117,9 @@ test/            pruebas (node --test)
 
 ### Redirección, variables y guiones
 
-Todo esto está en el shell (`os/programs/sh.asm`); el kernel no cambió.
+Todo esto está en el shell (`os/programs/sh.asm`). Lo único que le pidió al kernel fue, después, poder agregar al final de un archivo, para el `>>`.
 
-- **Redirección.** `prog > archivo` es una tubería con un `guardar -s archivo` al final, y `prog < archivo` una con un `cat archivo` al principio. El shell las arma solo. Por eso cada una cuesta un proceso y una de las tres tuberías, y cuentan en el tope de cuatro programas: `a | b | c > f` entra, `a | b | c | d > f` no. Van en cualquier lugar de la línea, una de cada una. Antes de lanzar nada el shell prueba que el archivo de `<` se pueda abrir, porque si no el mensaje de error de `cat` le llegaría al programa como si fuera su entrada.
+- **Redirección.** `prog > archivo` es una tubería con un `guardar -s archivo` al final (`guardar -a archivo` si es `>>`, que agrega en vez de empezar de cero), y `prog < archivo` una con un `cat archivo` al principio. El shell las arma solo. Por eso cada una cuesta un proceso y una de las tres tuberías, y cuentan en el tope de cuatro programas: `a | b | c > f` entra, `a | b | c | d > f` no. Van en cualquier lugar de la línea, una de cada una. Antes de lanzar nada el shell prueba que el archivo de `<` se pueda abrir, porque si no el mensaje de error de `cat` le llegaría al programa como si fuera su entrada.
 - **Variables.** `NOMBRE=TEXTO` guarda (hasta 8, nombre de hasta 15 letras, texto de hasta 47) y `NOMBRE=` borra. `$NOMBRE` se reemplaza por su texto antes de mirar la línea, así que una variable puede traer un archivo, un programa o un pedazo de tubería. Una que no existe no pega nada; un `$` que no va seguido de una letra queda como está. `vars` las muestra. Son del shell: los programas no las reciben.
 - **Signos protegidos.** Entre comillas, o después de una barra invertida, `| < > $` son letras comunes. Las comillas le siguen llegando al programa, como siempre (`bd` las usa para valores con espacios); la barra invertida no. Adentro del shell, un signo protegido viaja con el bit alto puesto hasta el momento de lanzar el programa: así el código que parte la línea en barras no tuvo que cambiar.
 - **Guiones.** `correr ARCHIVO` lee el archivo de a un renglón y lo ejecuta como si se lo hubiera escrito, sin mostrarlo. `#` empieza un comentario. Un error en un renglón no corta el guion. Lo que el guion cambia (carpeta, variables) queda, porque lo corre el mismo shell. Un guion se escribe con el editor (`bg editor tarea`).
@@ -131,6 +131,7 @@ Todo esto está en el shell (`os/programs/sh.asm`); el kernel no cambió.
 - El kernel ya no lleva los programas adentro: `sh`, `ls` y los demás son archivos del disco y se cargan de ahí al ejecutarlos.
 - Al terminar un proceso, el kernel cierra los archivos que haya dejado abiertos. Un archivo abierto no se puede borrar ni reemplazar.
 - La página guarda el disco en el navegador (IndexedDB) y reinstala los programas del sistema en cada arranque.
+- Un archivo se abre para leer (modo 0), para escribir desde cero (1) o para agregar al final (2). Agregar no copia nada: el kernel recorre la cadena hasta el último sector, deja ahí la posición y de ahí en más es una escritura común. Si el tamaño que dice la entrada no coincide con su cadena (un disco dañado), devuelve error en vez de escribir. En el shell es `prog >> archivo`, y a mano `prog | guardar -a archivo`.
 
 ### Las carpetas
 
@@ -261,7 +262,7 @@ Un juego necesita cuatro cosas que el sistema no tenía, y cada una es una pieza
 - **El reparto.** El temporizador real le da a cada invitado un turno de 20 mil ciclos. Un invitado que espera no gasta turnos; cuando esperan los dos, espera la máquina.
 - **Si un invitado se rompe** (su kernel falla o se detiene), el hipervisor avisa cuál, por qué y dónde, y el otro sigue.
 
-Las pruebas (`test/hiper.test.js`) corren el mismo guion de 48 órdenes en la máquina sola y en un invitado y exigen la misma salida letra por letra; después cargan invitados hechos a mano que intentan salirse (ventanas más grandes que su memoria, bases que dan la vuelta a los 32 bits, pedidos de disco y de pantalla fuera de su tramo, basura en lugar de un kernel) y revisan que el vecino y el hipervisor queden intactos.
+Las pruebas (`test/hiper.test.js`) corren el mismo guion de 50 órdenes en la máquina sola y en un invitado y exigen la misma salida letra por letra; después cargan invitados hechos a mano que intentan salirse (ventanas más grandes que su memoria, bases que dan la vuelta a los 32 bits, pedidos de disco y de pantalla fuera de su tramo, basura en lugar de un kernel) y revisan que el vecino y el hipervisor queden intactos.
 
 En la página está en una sección aparte: se enciende a pedido y muestra solo la consola.
 
@@ -344,7 +345,8 @@ func principal(args) {
 - Un hipervisor no puede correr adentro de otro: el invitado no ve el bit `TW`.
 - En la página, la máquina del hipervisor no tiene pantalla gráfica ni guarda sus discos.
 - Una tubería une hasta cuatro programas del disco, y `<` y `>` cuentan como uno cada uno. Los comandos internos de la shell (`ps`, `ayuda`, `mem`…) y `bg` no pueden ir en una ni redirigirse.
-- La redirección es para texto y pasa por una tubería: no hay `>>` para agregar al final, ni forma de redirigir los errores aparte. Si el programa no escribe nada, el archivo queda vacío. Leer y escribir el mismo archivo (`cat f > f`) no lo rompe: si es chico queda igual, y si es grande se avisa que no se pudo crear.
+- La redirección es para texto y pasa por una tubería; no hay forma de redirigir los errores aparte. Si el programa no escribe nada, el archivo queda vacío (con `>`) o como estaba (con `>>`). Leer y escribir el mismo archivo (`cat f > f`, `cat f >> f`) no lo rompe ni lo hace crecer sin fin, porque un archivo no se puede leer y escribir a la vez: según cuál de los dos lo abra primero, queda con su contenido (una o dos veces) o se avisa que no se pudo.
+- Un archivo que alguien tiene abierto para escribir no se puede abrir para leer, y `cat` dice entonces "no existe ese archivo", que no es exacto. Si el disco se llena mientras se agrega, queda lo que había más lo que llegó a entrar en el último sector.
 - Las variables no se expanden entre comillas (en otros shells sí, entre comillas dobles). Un guion no tiene condiciones, bucles ni argumentos, no puede correr otro guion, y sus renglones tienen el mismo tope de 62 letras: el que se pasa se saltea con un aviso. Ctrl+C corta el programa que esté corriendo, pero el guion sigue con el renglón siguiente: no hay forma de cortar un guion, así que `correr` sobre un archivo que no es un guion muestra errores hasta que se termina. Un guion escrito con el editor de PampaOS tiene además el tope del editor, 48 letras por renglón.
 - Una línea escrita en el teclado que pasa de 62 letras ya no se corta en silencio: lo que no entra no se muestra, y al dar Enter el shell avisa y no la ejecuta (borrando hasta que entre, sí).
 - Cualquier barra en la orden arma una tubería: no hay comillas, así que `escribir nota a | b` no guarda ese texto. `cat x | guardar x`, sobre el mismo archivo, se rechaza y el archivo queda como estaba.

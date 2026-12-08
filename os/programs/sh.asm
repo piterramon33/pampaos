@@ -618,13 +618,16 @@ copy_ret:
 ;
 ; Antes saca de la linea las redirecciones ("< ARCHIVO" y "> ARCHIVO", en
 ; cualquier lugar) y las deja como un programa mas en cada punta:
-; "cat ARCHIVO" adelante y "guardar -s ARCHIVO" atras.
+; "cat ARCHIVO" adelante y "guardar -s ARCHIVO" atras ("guardar -a" si
+; es ">> ARCHIVO", que agrega al final).
 pipeline:
     LI r3, 0
     LI r4, in_name
     SB r3, [r4]
     LI r4, out_name
     SB r3, [r4]
+    LI r4, out_app
+    SW r3, [r4]
     MOV r12, r8
 rd_scan:
     LB r2, [r12]
@@ -645,6 +648,16 @@ rd_take:
     LI r3, ' '                ; lo que se saca queda en blanco
     SB r3, [r12]
     ADDI r12, r12, 1
+    CMPI r2, '>'              ; dos seguidos: agrega al final
+    JNE rd_space
+    LB r2, [r12]
+    CMPI r2, '>'
+    JNE rd_space
+    SB r3, [r12]
+    ADDI r12, r12, 1
+    LI r4, out_app
+    LI r3, 1
+    SW r3, [r4]
 rd_space:
     LB r2, [r12]
     CMPI r2, ' '
@@ -764,6 +777,12 @@ pl_last:
     CMPI r11, NSTAGE
     JGE pl_many
     LI r1, s_out_cmd
+    LI r4, out_app
+    LW r4, [r4]
+    CMPI r4, 0
+    JEQ pl_out_cmd
+    LI r1, s_app_cmd
+pl_out_cmd:
     LI r2, out_cmd
     CALL copy
     LI r1, out_name
@@ -1018,6 +1037,7 @@ c_vars:   .asciz "vars"
 c_correr: .asciz "correr"
 s_in_cmd:  .asciz "cat "
 s_out_cmd: .asciz "guardar -s "
+s_app_cmd: .asciz "guardar -a "
 s_key_long:   .asciz "la linea pasa de 62 letras y no se ejecuta\n"
 s_long:       .asciz "con las variables pegadas la linea pasa de 62 letras\n"
 s_var_name:   .asciz "el nombre de una variable lleva hasta 15 letras\n"
@@ -1086,6 +1106,7 @@ s_help:
     .ascii "  ls | wc            cuenta los archivos; tambien leen asi cat y guardar\n"
     .ascii "  ls | guardar lista deja en un archivo lo que escribe otro programa\n"
     .ascii "Redireccion: hola > saludo guarda lo que escribe; wc < saludo se lo da a leer\n"
+    .ascii "  hola >> saludo     lo agrega al final de lo que el archivo ya tiene\n"
     .ascii "Variables: d=docs/nota guarda un texto y $d lo pega: cat $d\n"
     .ascii "  \\> o \">\" pasan el signo tal cual: bd ver gente donde edad \\> 30\n"
     .ascii "Juegos (flechas o WASD, espacio, Esc sale):\n"
@@ -1105,6 +1126,7 @@ out_cmd:  .space 80
 chbuf:    .space 4
 .align 4
 script_fd: .word -1           ; el guion que se esta corriendo, o -1
+out_app:   .word 0            ; la redireccion de salida es ">>"
 vars:    .space NVAR*VAR_SIZE ; nombre[16] y texto[48]; libre si el nombre esta vacio
 .align 4
 stages:  .space NSTAGE*4      ; donde empieza cada programa de la tuberia

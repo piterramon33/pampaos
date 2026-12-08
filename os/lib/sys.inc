@@ -14,7 +14,8 @@
 .equ SYS_TICKS, 11    ; devuelve los tics del temporizador desde el arranque
 
 ; Archivos. Los nombres tienen hasta 19 caracteres; el tercer argumento va en r3.
-.equ SYS_OPEN, 12     ; r1 = nombre, r2 = modo (0 leer, 1 escribir desde cero); devuelve un descriptor o -1
+.equ SYS_OPEN, 12     ; r1 = nombre, r2 = modo (0 leer, 1 escribir desde cero, 2 agregar al final; 1 y 2 lo crean si no esta); devuelve un descriptor o -1.
+                      ; Falla si se quiere escribir uno que alguien tiene abierto, o leer uno que alguien esta escribiendo
 .equ SYS_READ, 13     ; r1 = descriptor, r2 = bufer, r3 = bytes; devuelve los leidos (0 = fin) o -1
 .equ SYS_WRITE, 14    ; r1 = descriptor, r2 = bufer, r3 = bytes; devuelve los escritos (menos = disco lleno) o -1
 .equ SYS_CLOSE, 15    ; r1 = descriptor

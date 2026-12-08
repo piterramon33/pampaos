@@ -188,7 +188,7 @@
 .equ F_OWNER,   4             ; PCB del proceso que lo abrio
 .equ F_ENTRY,   8             ; su entrada de directorio
 .equ F_POS,     12
-.equ F_MODE,    16            ; 0 lectura, 1 escritura
+.equ F_MODE,    16            ; 0 lectura, 1 escritura (agregar tambien queda como 1)
 .equ F_SECTOR,  20            ; sector donde cae F_POS
 .equ F_SIZE,    24
 
@@ -1702,10 +1702,10 @@ flip_set:
 ; Llamadas de archivos
 ; ------------------------------------------------------------
 
-; open: r1 = nombre, r2 = modo (0 leer, 1 escribir desde cero) -> descriptor
+; open: r1 = nombre, r2 = modo (0 leer, 1 escribir desde cero, 2 agregar al final) -> descriptor
 sys_open:
     MOV r12, r2
-    CMPI r12, 2
+    CMPI r12, 3
     JGEU sys_err
     CALL path_leaf
     CMPI r0, 0
@@ -1731,11 +1731,15 @@ open_lookup:
     CMPI r6, 0
     JNE sys_err
 open_kind_ok:
-    CMPI r12, 1
-    JEQ open_write
+    CMPI r12, 0
+    JNE open_write
     CMPI r10, 0
     JEQ sys_err
-    JMP open_fill
+    MOV r1, r10               ; no se lee un archivo que alguien esta escribiendo:
+    CALL entry_writer         ; el que lee de uno que crece no terminaria nunca
+    CMPI r0, 0
+    JNE sys_err
+    JMP open_start
 open_write:
     CMPI r10, 0
     JEQ open_create
@@ -1743,9 +1747,40 @@ open_write:
     CALL entry_open
     CMPI r0, 0
     JNE sys_err
+    CMPI r12, 2
+    JEQ open_append
     LW r1, [r10+D_FIRST]
     CALL fs_free_chain
     JMP open_reset
+open_append:                  ; lo que hay queda: se busca el ultimo sector
+    LW r11, [r10+D_SIZE]
+    LI r13, 0
+    CMPI r11, 0
+    JLT sys_err
+    JEQ open_fill
+    ADDI r11, r11, -1         ; r11 = sectores que hay que avanzar
+    LI r5, SECTOR
+    DIV r11, r11, r5
+    LI r5, fs_total           ; un tamano que no entra en el disco es un disco danado
+    LW r5, [r5]
+    CMP r11, r5
+    JGE sys_err
+    LW r13, [r10+D_FIRST]     ; r13 = sector por el que va
+open_app_walk:
+    MOV r1, r13
+    CALL sector_ok
+    CMPI r0, 0
+    JEQ sys_err               ; la cadena se corta antes de lo que dice el tamano
+    CMPI r11, 0
+    JEQ open_app_end
+    MOV r1, r13
+    CALL fat_get
+    MOV r13, r0
+    ADDI r11, r11, -1
+    JMP open_app_walk
+open_app_end:
+    LW r11, [r10+D_SIZE]      ; se escribe desde el final
+    JMP open_fill
 open_create:
     LI r10, dir_cache
     LI r5, DIR_ENTRIES
@@ -1776,15 +1811,21 @@ open_reset:
     SW r3, [r10+D_SIZE]
     SW r3, [r10+D_FIRST]
     CALL fs_flush
+open_start:
+    LI r11, 0                 ; r11 = posicion, r13 = el sector donde cae
+    LI r13, 0
 open_fill:
     LI r3, 1
     SW r3, [r9+F_USED]
     SW r8, [r9+F_OWNER]
     SW r10, [r9+F_ENTRY]
+    CMPI r12, 2
+    JNE open_mode
+    LI r12, 1
+open_mode:
     SW r12, [r9+F_MODE]
-    LI r3, 0
-    SW r3, [r9+F_POS]
-    SW r3, [r9+F_SECTOR]
+    SW r11, [r9+F_POS]
+    SW r13, [r9+F_SECTOR]
     LI r1, ftable
     SUB r0, r9, r1
     LI r1, F_SIZE
@@ -3941,6 +3982,32 @@ fs_free_done:
     RET
 
 ; entry_open: r1 = entrada de directorio -> r0 = 1 si algun proceso la tiene abierta
+; entry_writer: r1 = entrada de directorio -> r0 = 1 si alguien la tiene
+; abierta para escribir
+entry_writer:
+    LI r4, ftable
+    LI r5, NFILES
+entry_writer_loop:
+    LW r6, [r4+F_USED]
+    CMPI r6, 1
+    JNE entry_writer_next
+    LW r6, [r4+F_ENTRY]
+    CMP r6, r1
+    JNE entry_writer_next
+    LW r6, [r4+F_MODE]
+    CMPI r6, 1
+    JEQ entry_writer_yes
+entry_writer_next:
+    ADDI r4, r4, F_SIZE
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE entry_writer_loop
+    LI r0, 0
+    RET
+entry_writer_yes:
+    LI r0, 1
+    RET
+
 entry_open:
     LI r4, ftable
     LI r5, NFILES
