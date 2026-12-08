@@ -9,14 +9,18 @@
 //   sectores 1-16   tabla de asignación: una entrada de 4 bytes por sector
 //                   0 = libre, -1 = último de un archivo o reservado,
 //                   otro valor = sector siguiente del mismo archivo
-//   sectores 17-20  directorio: 64 entradas de 32 bytes
+//   sectores 17-24  directorio: 128 entradas de 32 bytes
 //                   nombre[20] terminado en 0, tamaño, primer sector y tres
 //                   bytes: en uso (1), tipo (0 archivo, 1 carpeta) y la
 //                   carpeta donde está (0 la raíz, o número de entrada + 1)
-//   sectores 21...  datos
+//   sectores 25...  datos
+//
+// Eso es la versión 2. La versión 1 tenía el directorio en los sectores
+// 17-20 (64 entradas) y los datos desde el 21; se sigue leyendo y
+// escribiendo tal cual, y `upgrade` la pasa a la 2 sin perder nada.
 //
 // Las carpetas son entradas de la misma tabla: organizan, pero no agregan
-// lugar (siguen siendo 64 entradas en total). Un disco de antes de las
+// lugar (siguen siendo 128 entradas en total). Un disco de antes de las
 // carpetas tiene esos dos bytes en 0: todo en la raíz, y sigue sirviendo.
 //
 // Donde va un nombre puede ir una ruta desde la raíz ("docs/nota").
@@ -25,13 +29,13 @@ import { SECTOR_SIZE } from './isa.js';
 
 export const PFS = {
   MAGIC: 0x31534650, // "PFS1"
-  VERSION: 1,
+  VERSION: 2,
   FAT_START: 1,
   FAT_SECTORS: 16,
   DIR_START: 17,
-  DIR_SECTORS: 4,
-  DATA_START: 21,
-  DIR_ENTRIES: 64,
+  DIR_SECTORS: 8, // estos tres son los de la versión 2;
+  DATA_START: 25, // los de un disco dado salen de `layout`
+  DIR_ENTRIES: 128,
   ENTRY_SIZE: 32,
   NAME_SIZE: 20, // 19 caracteres más el 0 final
   MAX_SECTORS: 2048,
@@ -44,25 +48,43 @@ const END = -1;
 
 const view = (disk) => new DataView(disk.buffer, disk.byteOffset, disk.byteLength);
 
-// Crea un disco vacío ya formateado.
-export function format(sectors = PFS.MAX_SECTORS) {
-  if (sectors <= PFS.DATA_START || sectors > PFS.MAX_SECTORS) throw new Error('tamaño de disco no admitido');
+const dirSectorsOf = (version) => (version === 1 ? 4 : PFS.DIR_SECTORS);
+
+// Cómo está repartido un disco, según su versión.
+export function layout(disk) {
+  const version = view(disk).getInt32(4, true);
+  const dirSectors = dirSectorsOf(version);
+  return {
+    version,
+    dirSectors,
+    entries: dirSectors * (SECTOR_SIZE / PFS.ENTRY_SIZE),
+    dataStart: PFS.DIR_START + dirSectors,
+  };
+}
+
+// Crea un disco vacío ya formateado. La versión 1 queda para las pruebas.
+export function format(sectors = PFS.MAX_SECTORS, version = PFS.VERSION) {
+  if (version !== 1 && version !== PFS.VERSION) throw new Error('versión de disco no admitida');
+  const dataStart = PFS.DIR_START + dirSectorsOf(version);
+  if (sectors <= dataStart || sectors > PFS.MAX_SECTORS) throw new Error('tamaño de disco no admitido');
   const disk = new Uint8Array(sectors * SECTOR_SIZE);
   const v = view(disk);
   v.setInt32(0, PFS.MAGIC, true);
-  v.setInt32(4, PFS.VERSION, true);
+  v.setInt32(4, version, true);
   v.setInt32(8, sectors, true);
-  for (let s = 0; s < PFS.DATA_START; s++) v.setInt32(FAT_AT + 4 * s, END, true);
+  for (let s = 0; s < dataStart; s++) v.setInt32(FAT_AT + 4 * s, END, true);
   return disk;
 }
 
-// Dice si el disco tiene un PFS de la versión que entiende este código.
+// Dice si el disco tiene un PFS de una versión que entiende este código.
 export function isValid(disk) {
-  if (!disk || disk.length < (PFS.DATA_START + 1) * SECTOR_SIZE || disk.length % SECTOR_SIZE) return false;
+  if (!disk || disk.length < 12 || disk.length % SECTOR_SIZE) return false;
   const v = view(disk);
   const sectors = v.getInt32(8, true);
-  return v.getInt32(0, true) === PFS.MAGIC && v.getInt32(4, true) === PFS.VERSION
-    && sectors === disk.length / SECTOR_SIZE && sectors <= PFS.MAX_SECTORS;
+  const version = v.getInt32(4, true);
+  return v.getInt32(0, true) === PFS.MAGIC && (version === 1 || version === PFS.VERSION)
+    && sectors === disk.length / SECTOR_SIZE && sectors <= PFS.MAX_SECTORS
+    && sectors > layout(disk).dataStart;
 }
 
 function entryName(disk, at) {
@@ -74,7 +96,8 @@ function entryName(disk, at) {
 function entries(disk) {
   const v = view(disk);
   const out = [];
-  for (let i = 0; i < PFS.DIR_ENTRIES; i++) {
+  const count = layout(disk).entries;
+  for (let i = 0; i < count; i++) {
     const at = DIR_AT + i * PFS.ENTRY_SIZE;
     if (disk[at + 28] !== 1) continue;
     out.push({
@@ -124,6 +147,13 @@ export function list(disk, path = '') {
     .map(({ name, size, dir }) => (dir ? { name, size, dir } : { name, size }));
 }
 
+// Dónde está la primera entrada libre del directorio, o -1.
+function freeEntry(disk) {
+  const count = layout(disk).entries;
+  for (let i = 0; i < count; i++) if (disk[DIR_AT + i * PFS.ENTRY_SIZE + 28] !== 1) return DIR_AT + i * PFS.ENTRY_SIZE;
+  return -1;
+}
+
 // Crea una carpeta. Devuelve false si ya hay algo con ese nombre.
 export function mkdir(disk, path) {
   const at = locate(disk, path);
@@ -133,8 +163,7 @@ export function mkdir(disk, path) {
   let depth = 1;
   for (let up = at.parent; up; up = at.all.find((x) => x.id === up)?.parent ?? 0) depth++;
   if (depth > PFS.MAX_DEPTH) throw new Error('demasiadas carpetas una adentro de otra');
-  let slot = -1;
-  for (let i = 0; i < PFS.DIR_ENTRIES && slot < 0; i++) if (disk[DIR_AT + i * PFS.ENTRY_SIZE + 28] !== 1) slot = DIR_AT + i * PFS.ENTRY_SIZE;
+  const slot = freeEntry(disk);
   if (slot < 0) throw new Error('el directorio está lleno');
   disk.fill(0, slot, slot + PFS.ENTRY_SIZE);
   for (let i = 0; i < at.name.length; i++) disk[slot + i] = at.name.charCodeAt(i);
@@ -150,9 +179,10 @@ function chain(disk, first, size) {
   const total = disk.length / SECTOR_SIZE;
   const need = Math.ceil(size / SECTOR_SIZE);
   const out = [];
+  const { dataStart } = layout(disk);
   let s = first;
   while (out.length < need) {
-    if (s < PFS.DATA_START || s >= total) throw new Error('cadena de sectores rota');
+    if (s < dataStart || s >= total) throw new Error('cadena de sectores rota');
     out.push(s);
     s = v.getInt32(FAT_AT + 4 * s, true);
   }
@@ -162,6 +192,10 @@ function chain(disk, first, size) {
 export function read(disk, name) {
   const e = find(disk, name);
   if (!e || e.dir) return null;
+  return content(disk, e);
+}
+
+function content(disk, e) {
   const out = new Uint8Array(e.size);
   chain(disk, e.first, e.size).forEach((s, i) => {
     const n = Math.min(SECTOR_SIZE, e.size - i * SECTOR_SIZE);
@@ -184,8 +218,69 @@ export function remove(disk, name) {
 export function freeSectors(disk) {
   const v = view(disk);
   let n = 0;
-  for (let s = PFS.DATA_START; s < disk.length / SECTOR_SIZE; s++) if (v.getInt32(FAT_AT + 4 * s, true) === 0) n++;
+  for (let s = layout(disk).dataStart; s < disk.length / SECTOR_SIZE; s++) if (v.getInt32(FAT_AT + 4 * s, true) === 0) n++;
   return n;
+}
+
+// Pasa un disco de la versión 1 a la 2 y devuelve la copia; el original no
+// se toca. El directorio crece sobre los sectores 21 a 24, así que lo que
+// haya ahí se muda a sectores libres y se corrige el enlace que llevaba a
+// cada uno. Las entradas no cambian de número (las carpetas se nombran por
+// él). Si no hay lugar, o algo del disco no cierra, falla sin devolver nada:
+// el disco viejo sigue sirviendo como está.
+export function upgrade(disk) {
+  if (!isValid(disk)) throw new Error('el disco no tiene un PFS');
+  const old = layout(disk);
+  if (old.version === PFS.VERSION) return disk.slice();
+  const out = disk.slice();
+  const v = view(out);
+  const total = out.length / SECTOR_SIZE;
+  if (total <= PFS.DATA_START) throw new Error('el disco es demasiado chico para el directorio nuevo');
+  const fat = (s) => v.getInt32(FAT_AT + 4 * s, true);
+  const setFat = (s, to) => v.setInt32(FAT_AT + 4 * s, to, true);
+
+  const free = [];
+  for (let s = PFS.DATA_START; s < total; s++) if (fat(s) === 0) free.push(s);
+  const before = entries(disk);
+
+  for (let s = old.dataStart; s < PFS.DATA_START; s++) {
+    if (fat(s) === 0) continue;
+    const to = free.shift();
+    if (to === undefined) throw new Error('no hay lugar en el disco para agrandar el directorio');
+    let owners = 0;
+    for (const e of before) {
+      if (e.dir || e.size === 0 || v.getInt32(e.at + 24, true) !== s) continue;
+      v.setInt32(e.at + 24, to, true);
+      owners++;
+    }
+    for (let p = old.dataStart; p < total; p++) {
+      if (fat(p) !== s) continue;
+      setFat(p, to);
+      owners++;
+    }
+    if (owners !== 1) throw new Error('hay un sector ocupado que no es de un solo archivo');
+    out.copyWithin(to * SECTOR_SIZE, s * SECTOR_SIZE, (s + 1) * SECTOR_SIZE);
+    setFat(to, fat(s));
+    setFat(s, END); // ya no es parte de ninguna cadena
+  }
+  for (let s = old.dataStart; s < PFS.DATA_START; s++) setFat(s, END);
+  out.fill(0, old.dataStart * SECTOR_SIZE, PFS.DATA_START * SECTOR_SIZE);
+  v.setInt32(4, PFS.VERSION, true);
+
+  // No se devuelve nada que no se haya leído de vuelta igual a lo que había.
+  const after = entries(out);
+  if (after.length !== before.length) throw new Error('la conversión cambió el directorio');
+  before.forEach((e, i) => {
+    const n = after[i];
+    if (n.id !== e.id || n.name !== e.name || n.size !== e.size || n.dir !== e.dir || n.parent !== e.parent) {
+      throw new Error('la conversión cambió el directorio');
+    }
+    if (e.dir) return;
+    const a = content(disk, e);
+    const b = content(out, n);
+    if (a.some((x, k) => x !== b[k])) throw new Error(`la conversión cambió "${e.name}"`);
+  });
+  return out;
 }
 
 // Crea o reemplaza un archivo. La carpeta de la ruta tiene que existir.
@@ -200,15 +295,11 @@ export function write(disk, path, bytes) {
   const need = Math.ceil(bytes.length / SECTOR_SIZE);
   if (need > freeSectors(disk)) throw new Error(`no hay lugar en el disco para "${name}"`);
 
-  let at = -1;
-  for (let i = 0; i < PFS.DIR_ENTRIES && at < 0; i++) {
-    const a = DIR_AT + i * PFS.ENTRY_SIZE;
-    if (disk[a + 28] !== 1) at = a;
-  }
+  const at = freeEntry(disk);
   if (at < 0) throw new Error('el directorio está lleno');
 
   const sectors = [];
-  for (let s = PFS.DATA_START; sectors.length < need; s++) {
+  for (let s = layout(disk).dataStart; sectors.length < need; s++) {
     if (v.getInt32(FAT_AT + 4 * s, true) === 0) sectors.push(s);
   }
   sectors.forEach((s, i) => {

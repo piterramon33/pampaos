@@ -226,7 +226,7 @@ func instalar(base) {
     libres = libres + 1;
     out = entrada_dir(libres, e);
   }
-  si (nuevos > 0) { escribir("paq: no hay lugar en el directorio (entran 64 archivos)\n"); devolver; }
+  si (nuevos > 0) { escribir("paq: no hay lugar en el directorio\n"); devolver; }
 
   // Desde aca se escribe. Primero la lista de archivos, despues los archivos:
   // si algo se corta en el medio, "paq quitar" sabe que borrar.

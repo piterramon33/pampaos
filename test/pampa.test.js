@@ -320,10 +320,10 @@ test('procesos, directorio y sistema desde Pampa', async () => {
       eco: 'func principal(args) { escribir("["); escribir(args); escribir("] "); }',
     },
   });
-  const { freeSectors } = await import('../src/pfs.js');
+  const { freeSectors, PFS } = await import('../src/pfs.js');
   const out = m.command('prog', 400_000_000);
   const size = m.system.programs.eco.length;
-  assert.match(out, new RegExp(`\\n\\[desde el padre\\] 1 -1 ${size} 64 ${freeSectors(m.disk)} 11pampa> $`));
+  assert.match(out, new RegExp(`\\n\\[desde el padre\\] 1 -1 ${size} ${PFS.DIR_ENTRIES} ${freeSectors(m.disk)} 11pampa> $`));
 });
 
 test('la ayuda de la shell se muestra entera', async () => {

@@ -8,6 +8,7 @@ import { boot } from './helpers.js';
 
 const LONG = 900_000_000;
 const DIR_AT = pfs.PFS.DIR_START * 512;
+const ENTRIES = pfs.PFS.DIR_ENTRIES;
 const text = (data) => data && String.fromCharCode(...data);
 const bytes = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 
@@ -121,7 +122,7 @@ test('un disco de antes de las carpetas sigue sirviendo', async () => {
     prepare: (d) => {
       pfs.write(d, 'vieja', bytes('de antes\n'));
       const v = new DataView(d.buffer);
-      for (let i = 0; i < 64; i++) if (d[DIR_AT + i * 32 + 28] === 1) assert.equal(v.getInt32(DIR_AT + i * 32 + 28, true), 1);
+      for (let i = 0; i < ENTRIES; i++) if (d[DIR_AT + i * 32 + 28] === 1) assert.equal(v.getInt32(DIR_AT + i * 32 + 28, true), 1);
     },
   });
   assert.equal(m.run('cat vieja'), 'de antes\n');
@@ -357,19 +358,19 @@ test('límites: 3 niveles, nombres de 19 letras, rutas de 63 y 64 entradas en to
   deep.run('cd /');
   assert.equal(deep.where(), '/');
 
-  // El directorio tiene 64 entradas entre archivos y carpetas de todo el disco.
+  // El directorio tiene 128 entradas entre archivos y carpetas de todo el disco.
   const full = await machine({
     prepare: (d) => {
       pfs.mkdir(d, 'bolsa');
       const used = pfs.list(d).length;
-      for (let i = used; i < 64; i++) pfs.write(d, `bolsa/f${i}`, bytes('x'));
+      for (let i = used; i < ENTRIES; i++) pfs.write(d, `bolsa/f${i}`, bytes('x'));
     },
   });
   assert.match(full.run('mkdir una'), /no se pudo crear/);
   assert.match(full.run('escribir otro x'), /./);
   assert.equal(full.file('otro'), null);
-  assert.equal(full.names('bolsa').length, 64 - full.names().length);
-  full.run('rm bolsa/f63');
+  assert.equal(full.names('bolsa').length, ENTRIES - full.names().length);
+  full.run(`rm bolsa/f${ENTRIES - 1}`);
   assert.equal(full.run('mkdir una'), '');
   assert.match(full.run('mkdir dos'), /no se pudo crear/);
   assert.match(full.run('hola'), /Hola desde/);
@@ -502,12 +503,12 @@ test('paq trabaja en la raíz aunque se lo llame desde una carpeta', async () =>
     prepare: (d) => {
       pfs.write(d, 'demo.paq', pack(demo));
       pfs.mkdir(d, 'bolsa');
-      for (let i = pfs.list(d).length; i < 63; i++) pfs.write(d, `bolsa/f${i}`, bytes('x'));
+      for (let i = pfs.list(d).length; i < ENTRIES - 1; i++) pfs.write(d, `bolsa/f${i}`, bytes('x'));
     },
   });
   assert.match(tight.run('paq instalar demo'), /no hay lugar en el directorio/);
   assert.equal(tight.file('saludo2'), null);
-  tight.run('rm bolsa/f62');
+  tight.run(`rm bolsa/f${ENTRIES - 2}`);
   assert.doesNotMatch(tight.run('paq instalar demo'), /no hay lugar/);
   assert.equal(tight.file('saludo2'), 'hola\n');
 });

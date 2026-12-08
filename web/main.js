@@ -1,6 +1,6 @@
 // Interfaz web: ensambla el sistema, crea la máquina y conecta la terminal.
 
-import { buildHypervisor, buildSystem, compileProgram, HYPER, installPrograms, joinDisks, loadHypervisor, makeDisk, SOURCES, withLibs } from '../src/build.js';
+import { buildHypervisor, buildSystem, compileProgram, HYPER, joinDisks, loadHypervisor, makeDisk, openStored, SOURCES, withLibs } from '../src/build.js';
 import { CPU } from '../src/cpu.js';
 import { PAD, STATUS, VIDEO } from '../src/isa.js';
 import { Hub } from '../src/net.js';
@@ -264,12 +264,24 @@ async function loadDisk() {
     notify('Este navegador no deja guardar el disco: los archivos se pierden al cerrar la página.');
   }
   if (stored instanceof Uint8Array && pfs.isValid(stored)) {
-    // Los programas del sistema se reinstalan en cada arranque. Se hace sobre
-    // una copia: si no entran, el disco guardado queda como estaba.
-    try {
-      disk = installPrograms(stored.slice(), system.programs);
-    } catch {
-      disk = stored;
+    // Los programas del sistema se reinstalan en cada arranque, y un disco del
+    // formato anterior (64 entradas) se pasa al nuevo. Antes de usar el
+    // convertido se guarda aparte el disco como estaba; si eso no se puede,
+    // se sigue con el formato anterior, que el kernel también entiende.
+    // La copia se guarda una sola vez: si una página vieja que quedó en la
+    // memoria del navegador formatea el disco nuevo (no lo entiende), la
+    // conversión siguiente no tiene que pisar la copia buena con ese vacío.
+    let opened = openStored(stored, system.programs);
+    if (opened.backup) {
+      try {
+        const had = await dbRequest('readonly', (store) => store.getKey('antes-de-128'));
+        if (had === undefined) await dbRequest('readwrite', (store) => store.put(opened.backup, 'antes-de-128'));
+      } catch {
+        opened = openStored(stored, system.programs, false);
+      }
+    }
+    disk = opened.disk;
+    if (!opened.updated) {
       notify('No se pudieron actualizar los programas del sistema en el disco guardado (está lleno o dañado). Borrá archivos o usá "Formatear disco".');
     }
   } else {

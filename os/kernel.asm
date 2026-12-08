@@ -163,12 +163,11 @@
 ; Sistema de archivos PFS (el formato esta descripto en src/pfs.js)
 .equ SECTOR,       512
 .equ FS_MAGIC,     0x31534650
-.equ FS_VERSION,   1
+.equ FS_VERSION,   2          ; la 1 (directorio de 4 sectores) tambien se monta
 .equ FAT_START,    1
 .equ FAT_SECTORS,  16
-.equ DIR_SECTORS,  4
-.equ DATA_START,   21
-.equ DIR_ENTRIES,  64
+.equ DIR_MAX,      8          ; sectores de directorio de la version 2
+.equ SEC_ENTRIES,  16         ; entradas de directorio por sector
 .equ MAX_SECTORS,  2048
 .equ NAME_MAX,     20         ; con el 0 final
 
@@ -1783,7 +1782,8 @@ open_app_end:
     JMP open_fill
 open_create:
     LI r10, dir_cache
-    LI r5, DIR_ENTRIES
+    LI r5, fs_entries
+    LW r5, [r5]
 open_dir:
     LB r6, [r10+D_USED]
     CMPI r6, 1
@@ -2015,7 +2015,8 @@ sys_unlink:
     CALL entry_id             ; y ningun proceso esta parado en ella
     MOV r11, r0
     LI r4, dir_cache
-    LI r5, DIR_ENTRIES
+    LI r5, fs_entries
+    LW r5, [r5]
 unlink_empty:
     LB r6, [r4+D_USED]
     CMPI r6, 1
@@ -2145,7 +2146,8 @@ mkdir_depth:
     JMP mkdir_depth
 mkdir_slot:
     LI r10, dir_cache
-    LI r5, DIR_ENTRIES
+    LI r5, fs_entries
+    LW r5, [r5]
 mkdir_find:
     LB r6, [r10+D_USED]
     CMPI r6, 1
@@ -2255,7 +2257,9 @@ getcwd_out:
 ; carpeta de la carpeta actual, 3 si esta en uso en otra carpeta (no dice
 ; nada de ella), 0 si esta vacia y -1 si no hay mas.
 sys_readdir:
-    CMPI r1, DIR_ENTRIES
+    LI r3, fs_entries
+    LW r3, [r3]
+    CMP r1, r3
     JGEU sys_err
     MOV r9, r1
     LI r3, 24
@@ -2293,10 +2297,14 @@ readdir_copy:
 ; diskfree: devuelve la cantidad de sectores libres
 sys_diskfree:
     LI r0, 0
-    LI r1, DATA_START
+    LI r1, fs_data
+    LW r1, [r1]
     LI r2, fs_total
     LW r2, [r2]
-    LI r3, fat_cache+DATA_START*4
+    ADD r3, r1, r1
+    ADD r3, r3, r3
+    LI r4, fat_cache
+    ADD r3, r3, r4
 diskfree_loop:
     CMP r1, r2
     JGE sys_ret
@@ -3677,11 +3685,26 @@ fs_mount:
     LI r4, FS_MAGIC
     CMP r3, r4
     JNE fs_mount_bad
-    LW r3, [r2+4]
+    LW r3, [r2+4]             ; la version dice cuanto ocupa el directorio
+    LI r5, 4
+    CMPI r3, 1
+    JEQ fs_mount_ver
+    LI r5, DIR_MAX
     CMPI r3, FS_VERSION
     JNE fs_mount_bad
+fs_mount_ver:
+    LI r6, SEC_ENTRIES
+    MUL r6, r5, r6
+    LI r4, fs_entries
+    SW r6, [r4]
+    ADDI r5, r5, FAT_SECTORS  ; tabla y directorio, que van juntos
+    LI r4, fs_meta
+    SW r5, [r4]
+    ADDI r5, r5, FAT_START    ; primer sector de datos
+    LI r4, fs_data
+    SW r5, [r4]
     LW r3, [r2+8]             ; total de sectores
-    CMPI r3, DATA_START
+    CMP r3, r5
     JLE fs_mount_bad
     CMPI r3, MAX_SECTORS
     JGT fs_mount_bad
@@ -3693,7 +3716,8 @@ fs_mount:
     SW r3, [r4]
     LI r1, FAT_START
     LI r2, fat_cache
-    LI r3, FAT_SECTORS+DIR_SECTORS
+    LI r3, fs_meta
+    LW r3, [r3]
     CALL disk_read_range
     CMPI r0, 0
     JNE fs_mount_bad
@@ -3707,7 +3731,8 @@ fs_mount_bad:
 fs_flush:
     LI r1, FAT_START
     LI r2, fat_cache
-    LI r3, FAT_SECTORS+DIR_SECTORS
+    LI r3, fs_meta
+    LW r3, [r3]
     JMP disk_write_range
 
 ; entry_id: r1 = entrada de directorio -> r0 = su numero + 1
@@ -3880,7 +3905,8 @@ pw_ret:
 fs_lookup:
     MOV r7, r1
     LI r5, dir_cache
-    LI r6, DIR_ENTRIES
+    LI r6, fs_entries
+    LW r6, [r6]
 fs_lookup_loop:
     LB r2, [r5+D_USED]
     CMPI r2, 1
@@ -3909,7 +3935,9 @@ fs_lookup_found:
 ; sector_ok: r1 = sector -> r0 = 1 si es un sector de datos del disco
 sector_ok:
     LI r0, 0
-    CMPI r1, DATA_START
+    LI r2, fs_data
+    LW r2, [r2]
+    CMP r1, r2
     JLT sector_ok_done
     LI r2, fs_total
     LW r2, [r2]
@@ -3935,10 +3963,14 @@ fat_get_done:
 
 ; fs_alloc: reserva un sector libre -> r0 = sector, o 0 si el disco esta lleno
 fs_alloc:
-    LI r1, DATA_START
+    LI r1, fs_data
+    LW r1, [r1]
     LI r2, fs_total
     LW r2, [r2]
-    LI r3, fat_cache+DATA_START*4
+    ADD r3, r1, r1
+    ADD r3, r3, r3
+    LI r4, fat_cache
+    ADD r3, r3, r4
 fs_alloc_loop:
     CMP r1, r2
     JGE fs_alloc_none
@@ -4469,6 +4501,9 @@ cur_pcb:    .word 0
 free_head:  .word 0
 ticks:      .word 0
 fs_total:   .word 0
+fs_entries: .word 0           ; entradas del directorio de este disco
+fs_meta:    .word 0           ; sectores de tabla mas directorio
+fs_data:    .word 0           ; primer sector de datos
 
 name_idle:  .asciz "idle"
 name_sh:    .asciz "sh"
@@ -4526,5 +4561,5 @@ kstack:     .space 1024
 kstack_top:
 secbuf:     .space SECTOR
 fat_cache:  .space FAT_SECTORS*SECTOR     ; el directorio va pegado a la tabla,
-dir_cache:  .space DIR_SECTORS*SECTOR     ; igual que en el disco
+dir_cache:  .space DIR_MAX*SECTOR         ; igual que en el disco
 kernel_end:

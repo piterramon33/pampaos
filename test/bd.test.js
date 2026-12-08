@@ -201,7 +201,7 @@ test('con el directorio lleno no hay donde armar el cambio y la tabla queda', as
   const m = await machine({
     prepare: (d) => {
       pfs.write(d, 'gente.bd', table(...GENTE));
-      try { for (let i = 0; i < 64; i++) pfs.write(d, `relleno${i}`, bytes('x')); } catch { /* ya está lleno */ }
+      try { for (let i = 0; i < pfs.PFS.DIR_ENTRIES; i++) pfs.write(d, `relleno${i}`, bytes('x')); } catch { /* ya está lleno */ }
     },
   });
   const original = m.file('gente.bd');
@@ -285,6 +285,8 @@ test('dos bd guardando a la vez: el segundo se rechaza y ninguna tabla se daña'
   assert.deepEqual(m.file('u.bd'), chica);
   // El primero termina su trabajo como si nada.
   m.until(() => !m.file('bd.tmp'), LONG);
+  // Sacar bd.tmp del medio es lo anteúltimo que hace: falta que avise.
+  m.until(() => m.out.includes('filas en la tabla: 2001\n'), LONG);
   assert.deepEqual(m.file('t.bd'), table(['n', 'v'], ...rows, ['2000', 'ultima']));
   assert.equal(m.run('bd agregar u 3 4'), 'fila agregada; filas en la tabla: 2\n');
 });

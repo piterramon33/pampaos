@@ -206,7 +206,7 @@ test('si matan a paq mientras instala, se puede quitar o instalar de nuevo', asy
 
 // Deja el directorio con la cantidad pedida de lugares libres.
 function fillDirectory(d, free) {
-  for (let i = 0; pfs.list(d).length < 64 - free; i++) pfs.write(d, `relleno${i}`, new Uint8Array(1));
+  for (let i = 0; pfs.list(d).length < pfs.PFS.DIR_ENTRIES - free; i++) pfs.write(d, `relleno${i}`, new Uint8Array(1));
 }
 
 test('con el directorio casi lleno no se instala nada', async () => {
@@ -214,13 +214,13 @@ test('con el directorio casi lleno no se instala nada', async () => {
     prepare: (d) => { put(d, { name: 'demo', version: 1, files: { a: 'a', b: 'b' } }); fillDirectory(d, 2); },
   });
   const before = m.names();
-  assert.equal(before.length, 62);
+  assert.equal(before.length, pfs.PFS.DIR_ENTRIES - 2);
   assert.match(m.run('paq instalar demo'), /^paq: no /);
   assert.deepEqual(m.names(), before);
   m.run('rm relleno0');
   m.run('rm relleno1');
   assert.equal(m.run('paq instalar demo'), 'demo instalado, version 1\n');
-  assert.equal(m.names().length, 63);
+  assert.equal(m.names().length, pfs.PFS.DIR_ENTRIES - 1);
 });
 
 test('una actualización que no entra en el directorio deja la versión anterior', async () => {

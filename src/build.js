@@ -221,6 +221,27 @@ export function installPrograms(disk, programs) {
   return disk;
 }
 
+// Deja listo para arrancar un disco que estaba guardado. Si es del formato
+// anterior se lo pasa al nuevo (salvo que `convert` sea false), y en
+// `backup` va el disco tal como estaba, para guardarlo aparte. Los programas
+// del sistema se reinstalan siempre sobre una copia: si no entran,
+// `updated` es false y el disco queda como estaba. El guardado no se toca.
+export function openStored(stored, programs, convert = true) {
+  const tries = [];
+  if (convert && pfs.layout(stored).version !== pfs.PFS.VERSION) {
+    try {
+      tries.push({ base: pfs.upgrade(stored), backup: stored });
+    } catch { /* no se pudo convertir: sigue en el formato anterior */ }
+  }
+  tries.push({ base: stored, backup: null });
+  for (const { base, backup } of tries) {
+    try {
+      return { disk: installPrograms(base.slice(), programs), backup, updated: true };
+    } catch { /* lleno o dañado: se prueba lo que sigue */ }
+  }
+  return { disk: stored, backup: null, updated: false };
+}
+
 // Crea un disco nuevo con los programas del sistema.
 export function makeDisk(programs) {
   return installPrograms(pfs.format(), programs);

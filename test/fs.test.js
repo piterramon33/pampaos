@@ -115,9 +115,10 @@ test('con el disco lleno se avisa y el sistema sigue', async () => {
   assert.match(m.command('hola'), /Hola desde/);
 });
 
-test('el directorio tiene un límite de 64 archivos', async () => {
+test('el directorio tiene un límite de 128 archivos', async () => {
+  assert.equal(pfs.PFS.DIR_ENTRIES, 128);
   const m = await boot({
-    prepare: (d) => { for (let i = pfs.list(d).length; i < 64; i++) pfs.write(d, `f${i}`, pattern(10, i)); },
+    prepare: (d) => { for (let i = pfs.list(d).length; i < pfs.PFS.DIR_ENTRIES; i++) pfs.write(d, `f${i}`, pattern(10, i)); },
   });
   assert.match(m.command('escribir uno mas'), /no se pudo crear/);
   m.command('rm f40');
@@ -282,7 +283,7 @@ s_abiertos: .asciz " abiertos\\n"
 const dv = (d) => new DataView(d.buffer, d.byteOffset, d.byteLength);
 const FAT = (s) => 512 + 4 * s;
 function entryAt(d, name) {
-  for (let i = 0; i < 64; i++) {
+  for (let i = 0; i < pfs.PFS.DIR_ENTRIES; i++) {
     const at = 17 * 512 + i * 32;
     let n = '';
     for (let j = 0; j < 20 && d[at + j]; j++) n += String.fromCharCode(d[at + j]);
