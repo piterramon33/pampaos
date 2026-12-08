@@ -19,7 +19,8 @@
 .equ SYS_WRITE, 14    ; r1 = descriptor, r2 = bufer, r3 = bytes; devuelve los escritos (menos = disco lleno) o -1
 .equ SYS_CLOSE, 15    ; r1 = descriptor
 .equ SYS_UNLINK, 16   ; r1 = nombre; devuelve 0 o -1
-.equ SYS_READDIR, 17  ; r1 = indice, r2 = bufer de 24 bytes (nombre[20], tamano); 1 en uso, 0 vacia, -1 no hay mas
+.equ SYS_READDIR, 17  ; r1 = indice, r2 = bufer de 24 bytes (nombre[20], tamano); 1 un archivo de la carpeta actual, 2 una carpeta,
+                      ; 3 en uso en otra carpeta, 0 vacia, -1 no hay mas
 .equ SYS_DISKFREE, 18 ; devuelve los sectores libres (de 512 bytes)
 .equ SYS_RENAME, 30   ; r1 = nombre actual, r2 = nombre nuevo (si existe, lo reemplaza); devuelve 0 o -1
 
@@ -70,3 +71,11 @@
 .equ SYS_SPAWNIO, 41  ; como SYS_SPAWN, con r3 = entrada + 256 * salida (tuberias creadas por este proceso; 0 = teclado o consola)
 .equ SYS_PCLOSE, 42   ; r1 = tuberia: el que la creo la suelta, despues de crear los procesos que la usan
 .equ SYS_PIPED, 43    ; r1 = 0 la entrada, 1 la salida: devuelve 1 si es una tuberia, 0 si es el teclado o la consola
+
+; Carpetas. Donde va un nombre de archivo puede ir una ruta: "docs/nota", "/docs/nota", "../nota". Cada nombre
+; tiene hasta 19 caracteres y la ruta entera hasta 63. Una ruta que no empieza con barra sale de la carpeta actual
+; del proceso, que se hereda del que lo lanzo. SYS_UNLINK borra una carpeta si esta vacia y nadie esta en ella;
+; SYS_RENAME muda un archivo de carpeta, y a una carpeta solo le cambia el nombre.
+.equ SYS_MKDIR, 44    ; r1 = ruta: crea una carpeta (hasta 3 una adentro de otra); 0 o -1
+.equ SYS_CHDIR, 45    ; r1 = ruta de una carpeta: pasa a ser la actual; 0 o -1
+.equ SYS_GETCWD, 46   ; r1 = bufer de 64 bytes: deja la ruta de la carpeta actual ("/" es la raiz); 0 o -1

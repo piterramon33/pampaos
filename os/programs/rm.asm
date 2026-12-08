@@ -1,4 +1,4 @@
-; rm ARCHIVO: borra un archivo.
+; rm ARCHIVO: borra un archivo, o una carpeta vacia.
 .include "os/lib/sys.inc"
 
     LB r2, [r1]
@@ -21,4 +21,4 @@ exit:
 .include "os/lib/ulib.inc"
 
 s_usage:  .asciz "uso: rm ARCHIVO\n"
-s_failed: .asciz "no se pudo borrar (no existe o esta en uso)\n"
+s_failed: .asciz "no se pudo borrar (no existe, esta en uso o es una carpeta con algo adentro)\n"

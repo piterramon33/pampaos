@@ -121,6 +121,7 @@
         <li>Operadores: <code>+ - * / %</code>, <code>== != &lt; &lt;= &gt; &gt;=</code>, <code>&amp;&amp; || !</code>, <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code>.</li>
         <li>Consola: <code>escribir(texto)</code>, <code>escribir_num(n)</code>, <code>escribir_car(c)</code>, <code>leer_tecla()</code>.</li>
         <li>Tuberías: en <code>ls | miprog</code>, lo que escribe <code>ls</code> le llega a tu programa por <code>leer_tecla()</code>, que devuelve -1 cuando no hay más. <code>por_tuberia(0)</code> vale 1 si la entrada es una tubería y no el teclado.</li>
+        <li>Carpetas: donde va un nombre de archivo puede ir una ruta, como <code>abrir("docs/nota", 0)</code>. <code>crear_carpeta(ruta)</code>, <code>ir_a(ruta)</code> y <code>carpeta_actual(t)</code>, que deja la ruta en un arreglo de 16 números; devuelven 0, o -1 si no se pudo.</li>
         <li>Bytes: <code>byte(p, i)</code> y <code>ponerbyte(p, i, v)</code>.</li>
         <li>Pantalla de 320 por 200: <code>pantalla(1)</code> la enciende y <code>pantalla(0)</code> la apaga; <code>rect(x, y, ancho, alto, color)</code>, <code>punto(x, y, color)</code>, <code>texto(x, y, color, "hola")</code>. Los colores van de 0 a 255; los primeros 16 son los básicos.</li>
         <li>Ratón: <code>var r[3]; raton(r);</code> deja la posición en <code>r[0]</code> y <code>r[1]</code>, y los botones en <code>r[2]</code>.</li>

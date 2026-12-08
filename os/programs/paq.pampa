@@ -77,7 +77,11 @@ func nom(dst, base, ext) {
 
 func existe(nombre) {
   var f = abrir(nombre, 0);
-  si (f < 0) { devolver 0; }
+  si (f < 0) {
+    // Una carpeta con ese nombre tambien ocupa el lugar.
+    si (ir_a(nombre) == 0) { ir_a("/"); devolver 1; }
+    devolver 0;
+  }
   cerrar(f);
   devolver 1;
 }
@@ -324,6 +328,7 @@ func lista() {
 func principal(args) {
   var orden;
   var base;
+  ir_a("/");  // los paquetes y sus programas viven en la raiz, se llame desde donde se llame
   cual = lin;
   p = args;
   orden = palabra();

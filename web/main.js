@@ -624,7 +624,7 @@ func principal(args) {
 `;
 // Nombres que no se pueden pisar: los comandos de la shell (nunca llegarían
 // a ejecutarse) y los programas del sistema (se reinstalan en cada arranque).
-const SHELL_COMMANDS = ['ayuda', 'ps', 'mem', 'tics', 'bg', 'matar'];
+const SHELL_COMMANDS = ['ayuda', 'ps', 'mem', 'tics', 'bg', 'matar', 'cd'];
 const SOURCE_KEY = 'pampaos-fuente';
 
 const codeSrc = $('code-src');
@@ -771,7 +771,7 @@ const ROADMAP = [
   ['done', 'Asignador de memoria'],
   ['partial', 'Shell (comandos, argumentos y tuberías; sin redirección, variables ni guiones)'],
   ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco, pantalla, ratón)'],
-  ['partial', 'Sistema de archivos (sin carpetas todavía)'],
+  ['partial', 'Sistema de archivos (con carpetas; sin permisos, fechas ni agregar al final)'],
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],
   ['partial', 'Gestor de ventanas (mover, traer al frente, cerrar; sin cambiar de tamaño)'],
   ['partial', 'Kit de interfaz gráfica (botones, texto y eventos de clic)'],

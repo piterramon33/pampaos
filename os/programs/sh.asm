@@ -14,6 +14,19 @@ start:
     CALL u_puts
 
 prompt:
+    LI r1, cwdbuf             ; fuera de la raiz, el indicador dice en que carpeta esta
+    LI r0, SYS_GETCWD
+    SYSCALL
+    CMPI r0, 0
+    JNE prompt_root
+    LI r1, cwdbuf
+    LB r2, [r1+1]
+    CMPI r2, 0
+    JEQ prompt_root
+    CALL u_puts
+    LI r1, ' '
+    CALL u_putc
+prompt_root:
     LI r1, s_prompt
     CALL u_puts
     LI r8, linebuf            ; r8 = inicio de la linea
@@ -99,6 +112,11 @@ find_bar:
     CALL u_strcmp
     CMPI r0, 0
     JEQ do_matar
+    MOV r1, r8
+    LI r2, c_cd
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ do_cd
 
     ; No es un comando interno: se busca en el disco un programa con ese
     ; nombre y se ejecuta en primer plano con el resto de la linea.
@@ -350,6 +368,21 @@ do_bg:
     CALL u_puts
     JMP prompt
 
+do_cd:
+    MOV r1, r10               ; cd solo vuelve a la raiz
+    LB r2, [r1]
+    CMPI r2, 0
+    JNE cd_go
+    LI r1, s_root
+cd_go:
+    LI r0, SYS_CHDIR
+    SYSCALL
+    CMPI r0, 0
+    JEQ prompt
+    LI r1, s_cd_err
+    CALL u_puts
+    JMP prompt
+
 do_matar:
     MOV r1, r10
     CALL u_atoi
@@ -370,6 +403,9 @@ c_mem:    .asciz "mem"
 c_tics:   .asciz "tics"
 c_bg:     .asciz "bg"
 c_matar:  .asciz "matar"
+c_cd:     .asciz "cd"
+s_root:   .asciz "/"
+s_cd_err: .asciz "no existe esa carpeta\n"
 
 s_welcome:   .asciz "Escribi 'ayuda' para ver los comandos.\n"
 s_prompt:    .asciz "pampa> "
@@ -391,12 +427,16 @@ s_help:
     .ascii "  tics        tics del temporizador\n"
     .ascii "  bg NOMBRE   ejecuta un programa en segundo plano\n"
     .ascii "  matar PID   termina un proceso\n"
+    .ascii "  cd CARPETA  entra a una carpeta (cd .. sube, cd solo vuelve a la raiz)\n"
     .ascii "Cualquier otra palabra ejecuta el programa del disco con ese nombre:\n"
-    .ascii "  ls                 archivos del disco\n"
+    .ascii "  ls [CARPETA]       archivos y carpetas de donde estas\n"
     .ascii "  cat ARCHIVO        muestra un archivo\n"
     .ascii "  escribir ARCHIVO TEXTO\n"
     .ascii "  cp ORIGEN DESTINO  copia un archivo\n"
-    .ascii "  rm ARCHIVO         borra un archivo\n"
+    .ascii "  rm ARCHIVO         borra un archivo, o una carpeta vacia\n"
+    .ascii "  mkdir CARPETA      crea una carpeta\n"
+    .ascii "  mv ORIGEN DESTINO  cambia el nombre, o muda un archivo a una carpeta\n"
+    .ascii "Donde va un archivo puede ir una ruta: cat docs/nota, cp nota /docs/copia\n"
     .ascii "  df                 espacio libre en el disco\n"
     .ascii "  hola, contar, primos, crash, bucle\n"
     .ascii "Escritos en Pampa, el lenguaje de PampaOS:\n"
@@ -426,6 +466,7 @@ s_help:
     .asciz "Ctrl+C corta el programa en primer plano.\n"
 
 linebuf: .space 64
+cwdbuf:  .space 64
 .align 4
 stages:  .space NSTAGE*4      ; donde empieza cada programa de la tuberia
 pipes:   .space NSTAGE*4      ; las tuberias creadas

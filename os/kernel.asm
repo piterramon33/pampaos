@@ -130,7 +130,8 @@
 .equ P_OUT,     116           ; tuberia a la que escribe en lugar de la consola, o 0
 .equ P_EOF,     120           ; ya se le aviso que su entrada termino
 .equ P_PUTS,    124           ; bytes ya entregados de un puts que quedo a medias
-.equ P_SIZE,    128
+.equ P_CWD,     128           ; su carpeta actual: 0 la raiz, o numero de entrada + 1
+.equ P_SIZE,    132
 
 ; Tuberias: lo que un proceso escribe lo lee otro.
 .equ NPIPE,     3
@@ -174,7 +175,11 @@
 ; Entrada de directorio
 .equ D_SIZE,    20
 .equ D_FIRST,   24
-.equ D_USED,    28
+.equ D_USED,    28            ; un byte: 1 = en uso
+.equ D_KIND,    29            ; un byte: 0 archivo, 1 carpeta
+.equ D_PARENT,  30            ; un byte: la carpeta donde esta (0 la raiz, o numero de entrada + 1)
+.equ PATH_MAX,  64            ; una ruta, con el 0 final
+.equ DEPTH_MAX, 3             ; carpetas una adentro de otra
 .equ D_ENTRY,   32
 
 ; Tabla de archivos abiertos
@@ -532,6 +537,12 @@ sys_entry:
     JEQ sys_pclose
     CMPI r0, SYS_PIPED
     JEQ sys_piped
+    CMPI r0, SYS_MKDIR
+    JEQ sys_mkdir
+    CMPI r0, SYS_CHDIR
+    JEQ sys_chdir
+    CMPI r0, SYS_GETCWD
+    JEQ sys_getcwd
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -597,7 +608,7 @@ sys_spawn:
     SW r3, [r4+4]
 sys_spawn_any:
     MOV r9, r2
-    CALL get_name
+    CALL path_leaf
     CMPI r0, 0
     JNE sys_err
     LI r2, argbuf
@@ -612,14 +623,35 @@ sys_spawn_any:
     CMPI r0, 0
     JNE sys_err
 sys_spawn_go:
+    LI r4, path_slash         ; un nombre solo se busca primero en la raiz, donde
+    LW r4, [r4]               ; estan los programas del sistema, y despues en la
+    CMPI r4, 0                ; carpeta actual; una ruta, solo donde dice
+    JNE sys_spawn_here
+    LI r4, lk_parent
+    LI r3, 0
+    SW r3, [r4]
+    LI r1, namebuf
+    LI r2, argbuf
+    CALL spawn_by_name
+    CMPI r0, 0
+    JGE sys_spawn_made
+    LW r3, [r8+P_CWD]
+    CMPI r3, 0
+    JEQ sys_ret
+    LI r4, lk_parent
+    SW r3, [r4]
+sys_spawn_here:
     LI r1, namebuf
     LI r2, argbuf
     CALL spawn_by_name
     CMPI r0, 0
     JLT sys_ret
-    MOV r9, r0                ; el proceso nuevo queda unido a sus tuberias
+sys_spawn_made:
+    MOV r9, r0                ; el proceso nuevo hereda la carpeta y queda unido a sus tuberias
     MOV r1, r0
     CALL pcb_of
+    LW r5, [r8+P_CWD]
+    SW r5, [r0+P_CWD]
     LI r4, spio_in
     LW r5, [r4]
     SW r5, [r0+P_IN]
@@ -1675,7 +1707,7 @@ sys_open:
     MOV r12, r2
     CMPI r12, 2
     JGEU sys_err
-    CALL get_name
+    CALL path_leaf
     CMPI r0, 0
     JNE sys_err
     LI r9, ftable             ; busca un lugar en la tabla de abiertos
@@ -1693,6 +1725,12 @@ open_lookup:
     LI r1, namebuf
     CALL fs_lookup
     MOV r10, r0               ; r10 = entrada de directorio, o 0
+    CMPI r10, 0
+    JEQ open_kind_ok
+    LB r6, [r10+D_KIND]       ; una carpeta no se abre como archivo
+    CMPI r6, 0
+    JNE sys_err
+open_kind_ok:
     CMPI r12, 1
     JEQ open_write
     CMPI r10, 0
@@ -1712,7 +1750,7 @@ open_create:
     LI r10, dir_cache
     LI r5, DIR_ENTRIES
 open_dir:
-    LW r6, [r10+D_USED]
+    LB r6, [r10+D_USED]
     CMPI r6, 1
     JNE open_new
     ADDI r10, r10, D_ENTRY
@@ -1730,6 +1768,9 @@ open_new:
     CALL strncpy
     LI r3, 1
     SW r3, [r10+D_USED]
+    LI r3, lk_parent
+    LW r3, [r3]
+    SB r3, [r10+D_PARENT]
 open_reset:
     LI r3, 0
     SW r3, [r10+D_SIZE]
@@ -1918,7 +1959,7 @@ sys_close:
 
 ; unlink: r1 = nombre. Falla si no existe o si alguien lo tiene abierto.
 sys_unlink:
-    CALL get_name
+    CALL path_leaf
     CMPI r0, 0
     JNE sys_err
     LI r1, namebuf
@@ -1926,6 +1967,41 @@ sys_unlink:
     MOV r10, r0
     CMPI r10, 0
     JEQ sys_err
+    LB r3, [r10+D_KIND]
+    CMPI r3, 1
+    JNE unlink_file
+    MOV r1, r10               ; una carpeta se borra solo si esta vacia
+    CALL entry_id             ; y ningun proceso esta parado en ella
+    MOV r11, r0
+    LI r4, dir_cache
+    LI r5, DIR_ENTRIES
+unlink_empty:
+    LB r6, [r4+D_USED]
+    CMPI r6, 1
+    JNE unlink_empty_next
+    LB r6, [r4+D_PARENT]
+    CMP r6, r11
+    JEQ sys_err
+unlink_empty_next:
+    ADDI r4, r4, D_ENTRY
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE unlink_empty
+    LI r4, proc_table
+    LI r5, NPROC
+unlink_cwd:
+    LW r6, [r4+P_STATE]
+    CMPI r6, ST_FREE
+    JEQ unlink_cwd_next
+    LW r6, [r4+P_CWD]
+    CMP r6, r11
+    JEQ sys_err
+unlink_cwd_next:
+    ADDI r4, r4, P_SIZE
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE unlink_cwd
+unlink_file:
     MOV r1, r10
     CALL entry_open
     CMPI r0, 0
@@ -1945,7 +2021,7 @@ sys_unlink:
 ; Ninguno de los dos puede estar abierto.
 sys_rename:
     MOV r9, r2
-    CALL get_name
+    CALL path_leaf
     CMPI r0, 0
     JNE sys_err
     LI r1, namebuf
@@ -1958,7 +2034,7 @@ sys_rename:
     CMPI r0, 0
     JNE sys_err
     MOV r1, r9
-    CALL get_name             ; namebuf = nombre nuevo
+    CALL path_leaf            ; namebuf = nombre nuevo, lk_parent = su carpeta
     CMPI r0, 0
     JNE sys_err
     LI r1, namebuf
@@ -1966,8 +2042,22 @@ sys_rename:
     MOV r11, r0               ; r11 = el que ya tiene ese nombre, o 0
     CMP r11, r10
     JEQ sys_ok
+    LB r3, [r10+D_KIND]       ; una carpeta solo cambia de nombre: no se muda
+    CMPI r3, 1                ; a otra ni reemplaza nada
+    JNE rename_file
+    CMPI r11, 0
+    JNE sys_err
+    LB r3, [r10+D_PARENT]
+    LI r4, lk_parent
+    LW r4, [r4]
+    CMP r3, r4
+    JNE sys_err
+rename_file:
     CMPI r11, 0
     JEQ rename_set
+    LB r3, [r11+D_KIND]       ; y nada reemplaza a una carpeta
+    CMPI r3, 1
+    JEQ sys_err
     MOV r1, r11
     CALL entry_open
     CMPI r0, 0
@@ -1985,11 +2075,144 @@ rename_set:
     MOV r2, r10
     LI r3, NAME_MAX-1
     CALL strncpy
+    LI r4, lk_parent
+    LW r4, [r4]
+    SB r4, [r10+D_PARENT]
     CALL fs_flush
     JMP sys_ok
 
+; mkdir: r1 = ruta de la carpeta nueva
+sys_mkdir:
+    CALL path_leaf
+    CMPI r0, 0
+    JNE sys_err
+    LI r1, namebuf
+    CALL fs_lookup
+    CMPI r0, 0
+    JNE sys_err               ; ya hay algo con ese nombre
+    LI r4, lk_parent          ; cuenta las carpetas de arriba
+    LW r1, [r4]
+    LI r9, 0
+mkdir_depth:
+    CMPI r1, 0
+    JEQ mkdir_slot
+    ADDI r9, r9, 1
+    CMPI r9, DEPTH_MAX
+    JGE sys_err
+    CALL entry_parent
+    MOV r1, r0
+    JMP mkdir_depth
+mkdir_slot:
+    LI r10, dir_cache
+    LI r5, DIR_ENTRIES
+mkdir_find:
+    LB r6, [r10+D_USED]
+    CMPI r6, 1
+    JNE mkdir_new
+    ADDI r10, r10, D_ENTRY
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE mkdir_find
+    JMP sys_err               ; directorio lleno
+mkdir_new:
+    MOV r1, r10
+    LI r2, D_ENTRY
+    CALL memzero
+    LI r1, namebuf
+    MOV r2, r10
+    LI r3, NAME_MAX-1
+    CALL strncpy
+    LI r3, 1
+    SB r3, [r10+D_USED]
+    SB r3, [r10+D_KIND]
+    LI r3, lk_parent
+    LW r3, [r3]
+    SB r3, [r10+D_PARENT]
+    CALL fs_flush
+    JMP sys_ok
+
+; chdir: r1 = ruta de una carpeta, que pasa a ser la actual del proceso
+sys_chdir:
+    LI r2, pathbuf
+    LI r3, PATH_MAX
+    CALL copy_user_str
+    CMPI r0, 0
+    JNE sys_err
+    LI r2, 0
+    CALL path_walk
+    CMPI r0, 0
+    JLT sys_err
+    SW r0, [r8+P_CWD]
+    JMP sys_ok
+
+; getcwd: r1 = bufer de PATH_MAX bytes, donde queda la ruta de la carpeta
+; actual ("/" en la raiz). Se arma de atras para adelante en pathbuf.
+sys_getcwd:
+    MOV r2, r1
+    LI r3, PATH_MAX
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r9, r0                ; r9 = destino
+    LI r10, pathbuf+PATH_MAX-1
+    LI r3, 0
+    SB r3, [r10]
+    LW r11, [r8+P_CWD]
+    LI r12, DEPTH_MAX         ; mas carpetas que estas no entran en pathbuf
+    CMPI r11, 0
+    JNE getcwd_up
+    ADDI r10, r10, -1
+    LI r3, '/'
+    SB r3, [r10]
+    JMP getcwd_out
+getcwd_up:
+    CMPI r11, 0
+    JEQ getcwd_out
+    CMPI r12, 0               ; un disco danado no lo deja dando vueltas
+    JEQ sys_err
+    ADDI r12, r12, -1
+    ADDI r4, r11, -1
+    LI r5, D_ENTRY
+    MUL r4, r4, r5
+    LI r5, dir_cache
+    ADD r4, r4, r5            ; r4 = su entrada
+    LI r5, 0                  ; r5 = largo del nombre
+getcwd_len:
+    ADD r6, r4, r5
+    LB r6, [r6]
+    CMPI r6, 0
+    JEQ getcwd_copy
+    ADDI r5, r5, 1
+    CMPI r5, NAME_MAX-1
+    JLT getcwd_len
+getcwd_copy:
+    CMPI r5, 0
+    JEQ getcwd_slash
+    ADDI r5, r5, -1
+    ADD r6, r4, r5
+    LB r6, [r6]
+    ADDI r10, r10, -1
+    SB r6, [r10]
+    JMP getcwd_copy
+getcwd_slash:
+    ADDI r10, r10, -1
+    LI r3, '/'
+    SB r3, [r10]
+    LB r11, [r4+D_PARENT]
+    JMP getcwd_up
+getcwd_out:
+    LB r3, [r10]
+    SB r3, [r9]
+    ADDI r10, r10, 1
+    ADDI r9, r9, 1
+    CMPI r3, 0
+    JNE getcwd_out
+    JMP sys_ok
+
 ; readdir: r1 = indice, r2 = bufer de 24 bytes (nombre[20] y tamano).
-; Devuelve 1 si la entrada esta en uso, 0 si esta vacia, -1 si no hay mas.
+; Devuelve 1 si la entrada es un archivo de la carpeta actual, 2 si es una
+; carpeta de la carpeta actual, 3 si esta en uso en otra carpeta (no dice
+; nada de ella), 0 si esta vacia y -1 si no hay mas.
 sys_readdir:
     CMPI r1, DIR_ENTRIES
     JGEU sys_err
@@ -2002,9 +2225,17 @@ sys_readdir:
     MUL r4, r9, r4
     LI r5, dir_cache
     ADD r4, r4, r5
-    LW r5, [r4+D_USED]
+    LB r5, [r4+D_USED]
     CMPI r5, 1
     JNE sys_ok
+    LB r5, [r4+D_PARENT]      ; solo se ve lo de la carpeta actual
+    LW r6, [r8+P_CWD]
+    CMP r5, r6
+    JEQ readdir_here
+    LI r0, 3
+    JMP sys_ret
+readdir_here:
+    MOV r7, r4
     LI r5, 24
 readdir_copy:
     LB r6, [r4]
@@ -2014,7 +2245,8 @@ readdir_copy:
     ADDI r5, r5, -1
     CMPI r5, 0
     JNE readdir_copy
-    LI r0, 1
+    LB r0, [r7+D_KIND]        ; 1 un archivo, 2 una carpeta
+    ADDI r0, r0, 1
     JMP sys_ret
 
 ; diskfree: devuelve la cantidad de sectores libres
@@ -3365,22 +3597,6 @@ cus_bad:
     LI r0, -1
     RET
 
-; get_name: copia el nombre de archivo en r1 a namebuf.
-; Devuelve 0, o -1 si esta vacio, es muy largo o es un puntero invalido.
-get_name:
-    LI r2, namebuf
-    LI r3, NAME_MAX
-    CALL copy_user_str
-    CMPI r0, 0
-    JNE get_name_done
-    LI r2, namebuf
-    LB r2, [r2]
-    CMPI r2, 0
-    JNE get_name_done
-    LI r0, -1
-get_name_done:
-    RET
-
 ; fd_slot: r1 = descriptor -> r0 = su lugar en ftable, o 0 si no es un
 ; archivo abierto por este proceso. Conserva r2 y r3.
 fd_slot:
@@ -3453,14 +3669,185 @@ fs_flush:
     LI r3, FAT_SECTORS+DIR_SECTORS
     JMP disk_write_range
 
-; fs_lookup: r1 = nombre -> r0 = entrada de directorio, o 0
+; entry_id: r1 = entrada de directorio -> r0 = su numero + 1
+entry_id:
+    LI r2, dir_cache
+    SUB r0, r1, r2
+    LI r2, D_ENTRY
+    DIV r0, r0, r2
+    ADDI r0, r0, 1
+    RET
+
+; entry_parent: r1 = carpeta (numero de entrada + 1, o 0) -> r0 = la de arriba
+entry_parent:
+    LI r0, 0
+    CMPI r1, 0
+    JEQ entry_parent_done
+    ADDI r0, r1, -1
+    LI r2, D_ENTRY
+    MUL r0, r0, r2
+    LI r2, dir_cache
+    ADD r0, r0, r2
+    LB r0, [r0+D_PARENT]
+entry_parent_done:
+    RET
+
+; path_leaf: r1 = ruta en la memoria del proceso, que nombra un archivo o
+; una carpeta. Deja el ultimo nombre en namebuf y la carpeta donde hay que
+; buscarlo en lk_parent. Devuelve 0, o -1 si la ruta no sirve.
+; Conserva de r8 en adelante.
+path_leaf:
+    LI r2, pathbuf
+    LI r3, PATH_MAX
+    CALL copy_user_str
+    CMPI r0, 0
+    JNE path_leaf_bad
+    LI r2, 1
+    CALL path_walk
+    CMPI r0, 0
+    JLT path_leaf_bad
+    LI r4, lk_parent
+    SW r0, [r4]
+    LI r0, 0
+    RET
+path_leaf_bad:
+    LI r0, -1
+    RET
+
+; path_walk: recorre la ruta que esta en pathbuf, desde la raiz si empieza
+; con una barra y si no desde la carpeta actual del proceso. "." es la
+; misma carpeta y ".." la de arriba. Con r2 = 1 el ultimo nombre no se
+; recorre: queda en namebuf. Con r2 = 0 todos tienen que ser carpetas.
+; Devuelve en r0 la carpeta a la que llego, o -1. Deja en path_slash si la
+; ruta tenia alguna barra. Conserva de r8 en adelante.
+path_walk:
+    PUSH r9
+    PUSH r10
+    PUSH r11
+    MOV r11, r2
+    LI r9, pathbuf            ; r9 = por donde va
+    LW r10, [r8+P_CWD]        ; r10 = carpeta en la que esta
+    LI r3, 0
+    LI r4, path_slash
+    SW r3, [r4]
+    LB r2, [r9]
+    CMPI r2, '/'
+    JNE pw_next
+    LI r10, 0
+pw_next:
+    LB r2, [r9]
+    CMPI r2, '/'
+    JNE pw_comp
+    LI r3, 1
+    LI r4, path_slash
+    SW r3, [r4]
+    ADDI r9, r9, 1
+    JMP pw_next
+pw_comp:
+    CMPI r2, 0
+    JEQ pw_end
+    LI r1, namebuf
+    LI r2, 24
+    CALL memzero
+    LI r4, namebuf
+    LI r5, 0
+pw_copy:
+    LB r2, [r9]
+    CMPI r2, 0
+    JEQ pw_copied
+    CMPI r2, '/'
+    JEQ pw_copied
+    CMPI r5, NAME_MAX-1       ; un nombre mas largo no se recorta: no sirve
+    JGE pw_bad
+    SB r2, [r4]
+    ADDI r4, r4, 1
+    ADDI r5, r5, 1
+    ADDI r9, r9, 1
+    JMP pw_copy
+pw_copied:
+    MOV r4, r9                ; r2 = lo que sigue despues de las barras
+pw_peek:
+    LB r2, [r4]
+    CMPI r2, '/'
+    JNE pw_peeked
+    ADDI r4, r4, 1
+    JMP pw_peek
+pw_peeked:
+    LI r5, namebuf            ; r6 = 1 si es ".", 2 si es ".."
+    LI r6, 0
+    LB r3, [r5]
+    CMPI r3, '.'
+    JNE pw_class
+    LB r3, [r5+1]
+    CMPI r3, 0
+    JNE pw_dots
+    LI r6, 1
+    JMP pw_class
+pw_dots:
+    CMPI r3, '.'
+    JNE pw_class
+    LB r3, [r5+2]
+    CMPI r3, 0
+    JNE pw_class
+    LI r6, 2
+pw_class:
+    CMPI r2, 0
+    JNE pw_dir
+    CMPI r11, 1
+    JNE pw_dir
+    CMPI r6, 0                ; el ultimo nombre: "." y ".." no nombran un archivo
+    JNE pw_bad
+    MOV r0, r10
+    JMP pw_ret
+pw_dir:
+    CMPI r6, 1
+    JEQ pw_next
+    CMPI r6, 2
+    JNE pw_enter
+    MOV r1, r10
+    CALL entry_parent
+    MOV r10, r0
+    JMP pw_next
+pw_enter:
+    LI r4, lk_parent
+    SW r10, [r4]
+    LI r1, namebuf
+    CALL fs_lookup
+    CMPI r0, 0
+    JEQ pw_bad
+    LB r3, [r0+D_KIND]
+    CMPI r3, 1
+    JNE pw_bad
+    MOV r1, r0
+    CALL entry_id
+    MOV r10, r0
+    JMP pw_next
+pw_end:
+    CMPI r11, 1
+    JEQ pw_bad
+    MOV r0, r10
+    JMP pw_ret
+pw_bad:
+    LI r0, -1
+pw_ret:
+    POP r11
+    POP r10
+    POP r9
+    RET
+
+; fs_lookup: r1 = nombre -> r0 = su entrada en la carpeta lk_parent, o 0
 fs_lookup:
     MOV r7, r1
     LI r5, dir_cache
     LI r6, DIR_ENTRIES
 fs_lookup_loop:
-    LW r2, [r5+D_USED]
+    LB r2, [r5+D_USED]
     CMPI r2, 1
+    JNE fs_lookup_next
+    LB r2, [r5+D_PARENT]
+    LI r3, lk_parent
+    LW r3, [r3]
+    CMP r2, r3
     JNE fs_lookup_next
     MOV r1, r7
     MOV r2, r5
@@ -3818,6 +4205,7 @@ spawn_init:
     SW r1, [r10+P_OUT]
     SW r1, [r10+P_EOF]
     SW r1, [r10+P_PUTS]
+    SW r1, [r10+P_CWD]
     LI r1, 3
     SW r1, [r10+P_STATUS]     ; modo usuario con interrupciones
     LI r1, ST_READY
@@ -4061,6 +4449,9 @@ net_buf:    .space 256        ; la trama que entra o sale
 net_ports:  .space NPORT*N_SIZE
 win_table:  .space NWIN*W_SIZE
 namebuf:    .space 24
+lk_parent:  .word 0           ; carpeta donde busca fs_lookup (0 la raiz)
+path_slash: .word 0           ; la ultima ruta recorrida tenia alguna barra
+pathbuf:    .space PATH_MAX
 argbuf:     .space ARG_MAX
 ftable:     .space NFILES*F_SIZE
 proc_table: .space NPROC*P_SIZE

@@ -41,12 +41,12 @@ Como es un sitio estático, se puede publicar tal cual en cualquier hosting (Git
 |---|---|---|---|
 | Emulador de CPU | Hecho | `src/cpu.js`, `src/isa.js` | 32 bits, 16 registros, 42 instrucciones, modo kernel y usuario, interrupciones, protección de memoria por base y límite |
 | Ensamblador | Hecho | `src/asm.js` | Dos pasadas, etiquetas, expresiones, directivas de datos, errores con número de línea |
-| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 44 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
+| Kernel en ensamblador | Hecho | `os/kernel.asm` | Arranque, trampas, 47 llamadas al sistema, manejo de fallas, carga de programas desde el disco, dibujo de rectángulos y de texto con letra propia |
 | Planificador de procesos | Hecho | `os/kernel.asm` (`schedule`) | Round-robin con desalojo por temporizador, proceso idle, bloqueo por teclado y por espera |
 | Asignador de memoria | Hecho | `os/kernel.asm` (`kmalloc`, `kfree`) | First-fit con lista de libres ordenada y fusión de bloques contiguos |
 | Shell | En parte | `os/programs/sh.asm` | Comandos internos, programas con argumentos en primer y segundo plano, y tuberías de hasta cuatro programas (`ls | buscar paq | wc`). Falta: redirección con `>` y `<`, variables, guiones, historial de órdenes |
 | Máquina virtual | En parte | `src/cpu.js` | CPU, 4 MB de memoria, consola, teclado, temporizador, disco de 1 MB, pantalla de 320x200 con 256 colores, ratón, placa de red, reloj en milisegundos, mando de juegos y cuadro retenido (lo dibujado no se ve hasta que el programa lo presenta). Falta: sonido |
-| Sistema de archivos | En parte | `os/kernel.asm`, `src/pfs.js` | PFS: archivos con nombre en un disco persistente; abrir, leer, escribir, borrar, listar. Falta: carpetas, agregar al final de un archivo, permisos, fechas |
+| Sistema de archivos | En parte | `os/kernel.asm`, `src/pfs.js` | PFS: archivos y carpetas en un disco persistente; abrir, leer, escribir, borrar, renombrar, mover y listar, con rutas y una carpeta actual por proceso. Falta: agregar al final de un archivo, permisos, fechas, enlaces, borrar una carpeta con lo que tiene adentro |
 | Lenguaje y compilador | En parte | `src/pampa.js` | Pampa: enteros, variables, arreglos, funciones con recursión, `si`/`mientras`, textos y llamadas al sistema. Genera código P32. El compilador corre en el navegador o en Node, no dentro de PampaOS. Falta: estructuras, tipos, varios archivos, optimización |
 | Gestor de ventanas | En parte | `os/kernel.asm` (`wm_*`) | Hasta 6 ventanas con marco y título, cada una con su propia superficie. Se arrastran, un clic las trae al frente y se cierran con su botón. Una ventana puede pedir el teclado. Falta: cambiar de tamaño, minimizar, puntero propio |
 | Kit de interfaz | En parte | `os/kernel.asm` (`sys_wbutton`, `sys_wevent`) | Botones, texto y eventos de clic y de teclado, usables desde Pampa. Falta: cuadros de texto, listas, menús, que el botón se vea apretado |
@@ -120,6 +120,15 @@ test/            pruebas (node --test)
 - El kernel ya no lleva los programas adentro: `sh`, `ls` y los demás son archivos del disco y se cargan de ahí al ejecutarlos.
 - Al terminar un proceso, el kernel cierra los archivos que haya dejado abiertos. Un archivo abierto no se puede borrar ni reemplazar.
 - La página guarda el disco en el navegador (IndexedDB) y reinstala los programas del sistema en cada arranque.
+
+### Las carpetas
+
+- Una carpeta es una entrada más del mismo directorio de 64. Cada entrada guarda, en tres bytes de lo que antes era la palabra "en uso", si está en uso, si es archivo o carpeta y en qué carpeta está (0 es la raíz; si no, el número de entrada de la carpeta más 1). Un disco de antes de las carpetas tiene esos bytes en 0, o sea todo en la raíz, y se sigue leyendo sin convertir nada.
+- Donde va un nombre puede ir una ruta: `docs/nota`, `/docs/nota`, `../nota`. Cada proceso tiene su carpeta actual y la hereda de quien lo lanzó; `cd` es un comando interno del shell justamente por eso (un programa aparte solo se movería a sí mismo). Fuera de la raíz, el indicador la muestra: `/docs pampa> `.
+- Llamadas nuevas: `SYS_MKDIR`, `SYS_CHDIR` y `SYS_GETCWD`. En Pampa, `crear_carpeta`, `ir_a` y `carpeta_actual`. Programas nuevos: `mkdir CARPETA` y `mv ORIGEN DESTINO`; `ls` acepta una carpeta y `rm` borra las vacías.
+- `SYS_READDIR` devuelve 1 para un archivo de la carpeta actual, 2 para una carpeta, 3 para una entrada ocupada en otra carpeta (sin decir nada de ella) y 0 para una libre. Los programas que ya miraban solo el 1 siguieron andando sin tocarlos.
+- Un programa escrito sin barra se busca primero en la raíz y después en la carpeta actual: un archivo que se llame `wc` en una carpeta no tapa al `wc` del sistema. Con barra (`./prog`, `docs/prog`) se busca solo donde dice.
+- Lo que no se puede: borrar una carpeta con algo adentro o donde hay un proceso parado, abrir una carpeta como archivo, reemplazar una carpeta con `mv`, y mudar una carpeta adentro de otra (solo cambia de nombre; así no hay forma de armar un ciclo). `paq` trabaja siempre en la raíz.
 
 ### La pantalla y el ratón
 
@@ -240,7 +249,7 @@ Un juego necesita cuatro cosas que el sistema no tenía, y cada una es una pieza
 - **El reparto.** El temporizador real le da a cada invitado un turno de 20 mil ciclos. Un invitado que espera no gasta turnos; cuando esperan los dos, espera la máquina.
 - **Si un invitado se rompe** (su kernel falla o se detiene), el hipervisor avisa cuál, por qué y dónde, y el otro sigue.
 
-Las pruebas (`test/hiper.test.js`) corren el mismo guion de 35 órdenes en la máquina sola y en un invitado y exigen la misma salida letra por letra; después cargan invitados hechos a mano que intentan salirse (ventanas más grandes que su memoria, bases que dan la vuelta a los 32 bits, pedidos de disco y de pantalla fuera de su tramo, basura en lugar de un kernel) y revisan que el vecino y el hipervisor queden intactos.
+Las pruebas (`test/hiper.test.js`) corren el mismo guion de 43 órdenes en la máquina sola y en un invitado y exigen la misma salida letra por letra; después cargan invitados hechos a mano que intentan salirse (ventanas más grandes que su memoria, bases que dan la vuelta a los 32 bits, pedidos de disco y de pantalla fuera de su tramo, basura en lugar de un kernel) y revisan que el vecino y el hipervisor queden intactos.
 
 En la página está en una sección aparte: se enciende a pedido y muestra solo la consola.
 
@@ -277,7 +286,10 @@ func principal(args) {
 - El editor no tiene acentos ni eñes (la letra del sistema tampoco), no corre el texto de costado, y no copia, pega, busca ni deshace. El fuente de un programa se guarda en el disco solo si el nombre tiene hasta 13 caracteres y el texto no lleva acentos, y el editor lo abre solo si además ninguna línea pasa de 48 letras: un programa que se quiera editar adentro hay que escribirlo angosto. La página avisa cuando no se cumple.
 - La pantalla del editor se vuelve a dibujar entera con cada tanda de teclas: una tecla sola cuesta cerca de 1,4 millones de instrucciones (medido con un archivo de 3700 bytes), una décima de segundo. Diez teclas seguidas cuestan 2,2 millones, porque se dibuja una vez para todas.
 
-- El sistema de archivos es plano (sin carpetas), con hasta 64 archivos y 1 MB en total. Escribir un archivo lo reemplaza entero.
+- El disco tiene 64 entradas entre archivos y carpetas de todo el disco, y 1 MB en total: las carpetas ordenan pero no agregan lugar, y el sistema ya ocupa cerca de 40 entradas. Hasta 3 carpetas una adentro de otra, nombres de hasta 19 caracteres y rutas de hasta 63. Escribir un archivo lo reemplaza entero.
+- La línea del shell tiene 62 letras, así que una ruta larga no entra entera: hay que entrar con `cd`. Antes de las carpetas el shell dejaba crear un archivo con una barra en el nombre (`escribir a/b x`). En un disco guardado, un archivo así ya no se puede leer ni borrar, y sigue ocupando su entrada y sus sectores hasta formatear el disco.
+- Si se borra un programa del sistema y se crea una carpeta con su nombre, al arrancar la carpeta se queda y ese programa falta hasta que se le cambie el nombre a la carpeta.
+- Con carpetas están probados el shell, `ls`, `cat`, `cp`, `rm`, `mv`, `mkdir`, `escribir`, `wc`, `guardar` y `paq`. El editor, `vc`, `bd` y el resto le pasan el nombre al kernel tal cual, así que deberían andar adentro de una carpeta, pero no tienen pruebas con carpetas, y sus límites de largo de nombre siguen siendo los de antes.
 - Hasta 8 archivos abiertos a la vez entre todos los procesos, y programas de hasta 28 KB.
 - `vc` lleva el historial de un archivo por vez, con nombre de hasta 16 letras, y guarda cada versión entera: el historial ocupa la suma de todas. Agregar una versión copia el historial completo, así que tarda más cuanto más largo es.
 - `vc dif` compara renglón contra renglón en la misma posición. Un renglón agregado en el medio hace que todos los que siguen figuren como cambiados. Mira hasta 79 letras por renglón, y no distingue si al final falta el salto de línea: sirve para texto. `vc guardar`, en cambio, compara byte por byte.

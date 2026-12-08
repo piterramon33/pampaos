@@ -111,6 +111,9 @@ test('cifra cierra y abre archivos de todos los largos', async () => {
     assert.equal(decrypt('mata', closed), null);
     assert.equal(m.run(`cifra abrir mate c${n} a${n}`), `recuperado: ${n} bytes en a${n}\n`);
     assert.deepEqual(m.file(`a${n}`), files[`f${n}`]);
+    // El directorio tiene 64 entradas y el sistema ocupa 38: se va limpiando.
+    m.run(`rm c${n}`);
+    m.run(`rm a${n}`);
   }
   assert.equal(m.file('cifra.tmp'), null);
 });
