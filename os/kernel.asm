@@ -187,7 +187,7 @@
 .equ F_OWNER,   4             ; PCB del proceso que lo abrio
 .equ F_ENTRY,   8             ; su entrada de directorio
 .equ F_POS,     12
-.equ F_MODE,    16            ; 0 lectura, 1 escritura (agregar tambien queda como 1)
+.equ F_MODE,    16            ; 0 lectura, 1 escritura en orden (desde cero o agregando), 2 cambiar (lee y escribe)
 .equ F_SECTOR,  20            ; sector donde cae F_POS
 .equ F_SIZE,    24
 
@@ -542,6 +542,8 @@ sys_entry:
     JEQ sys_chdir
     CMPI r0, SYS_GETCWD
     JEQ sys_getcwd
+    CMPI r0, SYS_SEEK
+    JEQ sys_seek
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -1701,10 +1703,11 @@ flip_set:
 ; Llamadas de archivos
 ; ------------------------------------------------------------
 
-; open: r1 = nombre, r2 = modo (0 leer, 1 escribir desde cero, 2 agregar al final) -> descriptor
+; open: r1 = nombre, r2 = modo (0 leer, 1 escribir desde cero, 2 agregar al
+; final, 3 cambiar: leer y escribir sobre lo que hay) -> descriptor
 sys_open:
     MOV r12, r2
-    CMPI r12, 3
+    CMPI r12, 4
     JGEU sys_err
     CALL path_leaf
     CMPI r0, 0
@@ -1741,44 +1744,34 @@ open_kind_ok:
     JMP open_start
 open_write:
     CMPI r10, 0
-    JEQ open_create
+    JNE open_exists
+    CMPI r12, 3               ; cambiar no crea: el archivo tiene que estar
+    JEQ sys_err
+    JMP open_create
+open_exists:
     MOV r1, r10               ; no se pisa un archivo que alguien tiene abierto
     CALL entry_open
     CMPI r0, 0
     JNE sys_err
     CMPI r12, 2
     JEQ open_append
+    CMPI r12, 3
+    JNE open_empty
+    LW r11, [r10+D_SIZE]      ; cambiar: queda todo como esta, parado al principio
+    CMPI r11, 0               ; (un tamano negativo es un disco danado)
+    JLT sys_err
+    JMP open_start
+open_empty:
     LW r1, [r10+D_FIRST]
     CALL fs_free_chain
     JMP open_reset
-open_append:                  ; lo que hay queda: se busca el ultimo sector
+open_append:                  ; lo que hay queda: se escribe desde el final
     LW r11, [r10+D_SIZE]
-    LI r13, 0
     CMPI r11, 0
     JLT sys_err
-    JEQ open_fill
-    ADDI r11, r11, -1         ; r11 = sectores que hay que avanzar
-    LI r5, SECTOR
-    DIV r11, r11, r5
-    LI r5, fs_total           ; un tamano que no entra en el disco es un disco danado
-    LW r5, [r5]
-    CMP r11, r5
-    JGE sys_err
-    LW r13, [r10+D_FIRST]     ; r13 = sector por el que va
-open_app_walk:
-    MOV r1, r13
-    CALL sector_ok
+    CALL file_walk
     CMPI r0, 0
-    JEQ sys_err               ; la cadena se corta antes de lo que dice el tamano
-    CMPI r11, 0
-    JEQ open_app_end
-    MOV r1, r13
-    CALL fat_get
-    MOV r13, r0
-    ADDI r11, r11, -1
-    JMP open_app_walk
-open_app_end:
-    LW r11, [r10+D_SIZE]      ; se escribe desde el final
+    JEQ sys_err
     JMP open_fill
 open_create:
     LI r10, dir_cache
@@ -1819,9 +1812,9 @@ open_fill:
     SW r3, [r9+F_USED]
     SW r8, [r9+F_OWNER]
     SW r10, [r9+F_ENTRY]
-    CMPI r12, 2
-    JNE open_mode
-    LI r12, 1
+    CMPI r12, 2               ; agregar queda como escritura (1) y cambiar como 2
+    JLT open_mode
+    ADDI r12, r12, -1
 open_mode:
     SW r12, [r9+F_MODE]
     SW r11, [r9+F_POS]
@@ -1832,6 +1825,72 @@ open_mode:
     DIV r0, r0, r1
     JMP sys_ret
 
+; seek: r1 = descriptor, r2 = posicion (de 0 al tamano), o -1 para ir al
+; final -> la posicion donde quedo. No vale para un archivo abierto para
+; escribir en orden (modos 1 y 2), ni se puede pasar del final.
+sys_seek:
+    MOV r12, r2
+    CALL fd_slot
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r9, r0
+    LW r4, [r9+F_MODE]
+    CMPI r4, 1
+    JEQ sys_err
+    LW r10, [r9+F_ENTRY]
+    LW r5, [r10+D_SIZE]
+    MOV r11, r12
+    CMPI r12, -1
+    JNE seek_at
+    MOV r11, r5
+seek_at:
+    CMPI r11, 0
+    JLT sys_err
+    CMP r11, r5
+    JGT sys_err
+    CALL file_walk
+    CMPI r0, 0
+    JEQ sys_err
+    SW r11, [r9+F_POS]
+    SW r13, [r9+F_SECTOR]
+    MOV r0, r11
+    JMP sys_ret
+
+; file_walk: r10 = entrada de directorio, r11 = posicion -> r0 = 1 y r13 = el
+; sector donde cae el byte anterior a esa posicion (lo que guarda F_SECTOR;
+; 0 si la posicion es 0), o r0 = 0 si la cadena se corta antes: un disco
+; danado. Usa r0 a r2, r5 y r6.
+file_walk:
+    LI r13, 0
+    CMPI r11, 0
+    JEQ file_walk_ok
+    ADDI r6, r11, -1          ; r6 = sectores que hay que avanzar
+    LI r5, SECTOR
+    DIV r6, r6, r5
+    LI r5, fs_total           ; mas que los que tiene el disco no puede ser
+    LW r5, [r5]
+    CMP r6, r5
+    JGE file_walk_bad
+    LW r13, [r10+D_FIRST]
+file_walk_loop:
+    MOV r1, r13
+    CALL sector_ok
+    CMPI r0, 0
+    JEQ file_walk_bad
+    CMPI r6, 0
+    JEQ file_walk_ok
+    MOV r1, r13
+    CALL fat_get
+    MOV r13, r0
+    ADDI r6, r6, -1
+    JMP file_walk_loop
+file_walk_ok:
+    LI r0, 1
+    RET
+file_walk_bad:
+    LI r0, 0
+    RET
+
 ; read: r1 = descriptor, r2 = bufer, r3 = bytes -> bytes leidos (0 = fin)
 sys_read:
     CALL fd_slot
@@ -1839,8 +1898,8 @@ sys_read:
     JEQ sys_err
     MOV r9, r0
     LW r4, [r9+F_MODE]
-    CMPI r4, 0
-    JNE sys_err
+    CMPI r4, 1
+    JEQ sys_err
     CALL ubuf_check
     CMPI r0, 0
     JEQ sys_err
@@ -1907,15 +1966,16 @@ read_done:
     JMP sys_ret
 
 ; write: r1 = descriptor, r2 = bufer, r3 = bytes -> bytes escritos.
-; Si devuelve menos de lo pedido, el disco se lleno.
+; Si devuelve menos de lo pedido, el disco se lleno. Donde el archivo ya
+; tiene datos (solo pasa al cambiarlo, modo 3) se escribe encima.
 sys_write:
     CALL fd_slot
     CMPI r0, 0
     JEQ sys_err
     MOV r9, r0
     LW r4, [r9+F_MODE]
-    CMPI r4, 1
-    JNE sys_err
+    CMPI r4, 0
+    JEQ sys_err
     CALL ubuf_check
     CMPI r0, 0
     JEQ sys_err
@@ -1931,6 +1991,24 @@ write_sector:
     AND r6, r4, r5
     CMPI r6, 0
     JNE write_reload
+    LW r5, [r10+D_SIZE]
+    CMP r4, r5
+    JGE write_grow
+    CMPI r4, 0                ; ese sector ya es del archivo: se sigue la cadena
+    JNE write_next
+    LW r1, [r10+D_FIRST]
+    JMP write_have
+write_next:
+    LW r1, [r9+F_SECTOR]
+    CALL fat_get
+    MOV r1, r0
+write_have:
+    CALL sector_ok
+    CMPI r0, 0
+    JEQ write_done            ; la cadena se corta: un disco danado
+    SW r1, [r9+F_SECTOR]
+    JMP write_reload
+write_grow:
     CALL fs_alloc             ; empieza un sector nuevo
     CMPI r0, 0
     JEQ write_done            ; disco lleno
@@ -1983,9 +2061,13 @@ write_flush:
     CALL disk_write
     JMP write_sector
 write_done:
-    LW r4, [r9+F_POS]
+    LW r4, [r9+F_POS]         ; la tabla y el directorio solo cambian si crecio
+    LW r5, [r10+D_SIZE]
+    CMP r4, r5
+    JLE write_same
     SW r4, [r10+D_SIZE]
     CALL fs_flush
+write_same:
     MOV r0, r13
     JMP sys_ret
 
@@ -4027,8 +4109,8 @@ entry_writer_loop:
     CMP r6, r1
     JNE entry_writer_next
     LW r6, [r4+F_MODE]
-    CMPI r6, 1
-    JEQ entry_writer_yes
+    CMPI r6, 0
+    JNE entry_writer_yes
 entry_writer_next:
     ADDI r4, r4, F_SIZE
     ADDI r5, r5, -1

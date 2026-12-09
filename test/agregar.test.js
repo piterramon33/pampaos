@@ -195,7 +195,7 @@ test('abrir con el modo 2 desde un programa, y modos que no existen', async () =
           fd = abrir("diario.txt", 0);
           n(leer(fd, b, 16));
           cerrar(fd);
-          n(abrir("diario.txt", 3));
+          n(abrir("diario.txt", 4));
           n(abrir("diario.txt", 0 - 1));
           n(abrir("carpeta", 2));
           n(abrir("nada/x", 2));

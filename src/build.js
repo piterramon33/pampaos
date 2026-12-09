@@ -17,7 +17,7 @@ export const PROGRAMS = [
 ];
 
 // Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
-export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador', 'resumen', 'cifra', 'cadena', 'tero', 'guardar'];
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador', 'resumen', 'cifra', 'cadena', 'tero', 'guardar', 'parche', 'cola'];
 
 // Partes en Pampa que comparten varios programas (os/lib/NOMBRE.pampa). Un
 // programa las trae con un renglon "#usar NOMBRE".

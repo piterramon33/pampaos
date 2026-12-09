@@ -71,6 +71,7 @@ const SYSCALLS = {
   crear_carpeta: [44, 1],
   ir_a: [45, 1],
   carpeta_actual: [46, 1],
+  mover: [47, 2],
   milis: [37, 0],
   dormir: [38, 1],
   presentar: [39, 1],

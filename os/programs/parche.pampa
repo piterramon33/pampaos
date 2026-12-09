@@ -1,0 +1,47 @@
+// parche ARCHIVO POS TEXTO: escribe TEXTO encima de lo que el archivo tiene
+// desde el byte POS (el primero es el 0), sin tocar lo demas. Si el texto
+// pasa del final, el archivo crece. Muestra abrir en modo 3 y mover().
+//   escribir nota hola mundo
+//   parche nota 5 MUNDO
+
+func principal(args) {
+  var nombre[16];       // 16 numeros = 64 bytes
+  var i = 0;
+  var n = 0;
+  var pos = 0;
+  var cifras = 0;
+  var largo = 0;
+  var texto;
+  var fd;
+  mientras (byte(args, i) != 0 && byte(args, i) != ' ' && n < 63) {
+    ponerbyte(nombre, n, byte(args, i));
+    n = n + 1;
+    i = i + 1;
+  }
+  ponerbyte(nombre, n, 0);
+  si (byte(args, i) == ' ') { i = i + 1; }
+  mientras (byte(args, i) >= '0' && byte(args, i) <= '9' && cifras < 9) {
+    pos = pos * 10 + byte(args, i) - '0';
+    cifras = cifras + 1;
+    i = i + 1;
+  }
+  si (n == 0 || cifras == 0 || byte(args, i) != ' ' || byte(args, i + 1) == 0) {
+    escribir("uso: parche ARCHIVO POSICION TEXTO\n");
+    devolver;
+  }
+  texto = args + i + 1;
+  mientras (byte(texto, largo) != 0) { largo = largo + 1; }
+  fd = abrir(nombre, 3);
+  si (fd < 0) {
+    escribir("parche: no se pudo abrir ese archivo\n");
+    devolver;
+  }
+  si (mover(fd, pos) < 0) {
+    cerrar(fd);
+    escribir("parche: el archivo no llega hasta ahi\n");
+    devolver;
+  }
+  n = grabar(fd, texto, largo);
+  cerrar(fd);
+  si (n != largo) { escribir("parche: el disco se lleno\n"); }
+}
