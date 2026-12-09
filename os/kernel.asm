@@ -544,6 +544,10 @@ sys_entry:
     JEQ sys_getcwd
     CMPI r0, SYS_SEEK
     JEQ sys_seek
+    CMPI r0, SYS_TRUNC
+    JEQ sys_trunc
+    CMPI r0, SYS_RMTREE
+    JEQ sys_rmtree
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -1856,6 +1860,71 @@ seek_at:
     MOV r0, r11
     JMP sys_ret
 
+; trunc: r1 = descriptor abierto para cambiar (modo 3), r2 = tamano nuevo, de
+; 0 al que tiene -> ese tamano. Los sectores que sobran quedan libres y el
+; cambio va al disco en una sola escritura de la tabla y el directorio. Ese
+; modo es de uno solo, asi que no hay otro descriptor apuntando a lo que se va.
+sys_trunc:
+    MOV r12, r2
+    CALL fd_slot
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r9, r0
+    LW r4, [r9+F_MODE]
+    CMPI r4, 2
+    JNE sys_err
+    LW r10, [r9+F_ENTRY]
+    LW r5, [r10+D_SIZE]
+    MOV r11, r12
+    CMPI r11, 0
+    JLT sys_err
+    CMP r11, r5
+    JGT sys_err
+    CALL file_walk            ; r13 = el ultimo sector que queda (0 si ninguno)
+    CMPI r0, 0
+    JEQ sys_err
+    CMPI r11, 0
+    JNE trunc_keep
+    LW r1, [r10+D_FIRST]
+    LI r3, 0
+    SW r3, [r10+D_FIRST]
+    JMP trunc_free
+trunc_keep:
+    LW r1, [r10+D_FIRST]      ; si la cadena da vueltas (un disco danado), soltar
+    LI r5, fs_total           ; "lo que sigue" soltaria tambien lo que queda
+    LW r5, [r5]
+trunc_sane:
+    CALL sector_ok
+    CMPI r0, 0
+    JEQ trunc_cut
+    CMPI r5, 0
+    JEQ sys_err
+    ADDI r5, r5, -1
+    CALL fat_get
+    MOV r1, r0
+    JMP trunc_sane
+trunc_cut:
+    ADD r5, r13, r13
+    ADD r5, r5, r5
+    LI r6, fat_cache
+    ADD r5, r5, r6
+    LW r1, [r5]               ; lo que seguia se suelta, y este pasa a ser el ultimo
+    LI r3, -1
+    SW r3, [r5]
+trunc_free:
+    CALL fs_free_chain
+    SW r11, [r10+D_SIZE]
+    LW r4, [r9+F_POS]         ; una posicion que quedo mas alla pasa al final nuevo
+    CMP r4, r11
+    JLE trunc_flush
+    SW r11, [r9+F_POS]
+    SW r13, [r9+F_SECTOR]
+trunc_flush:
+    PUSH r11
+    CALL fs_flush
+    POP r0
+    JMP sys_ret
+
 ; file_walk: r10 = entrada de directorio, r11 = posicion -> r0 = 1 y r13 = el
 ; sector donde cae el byte anterior a esa posicion (lo que guarda F_SECTOR;
 ; 0 si la posicion es 0), o r0 = 0 si la cadena se corta antes: un disco
@@ -2135,6 +2204,133 @@ unlink_file:
     MOV r1, r10
     LI r2, D_ENTRY
     CALL memzero
+    CALL fs_flush
+    JMP sys_ok
+
+; rmtree: r1 = ruta. Borra una carpeta con todo lo que tiene adentro, a
+; cualquier profundidad; un archivo lo borra como unlink. Primero marca en
+; rm_mark todas las entradas que cuelgan de la carpeta, despues mira que
+; ninguna este abierta y que ningun proceso este parado ahi, y recien entonces
+; borra: o se va todo o no se toca nada. La raiz no se puede nombrar (ni "/",
+; ni "." ni ".." sirven como ultimo nombre de una ruta).
+sys_rmtree:
+    CALL path_leaf
+    CMPI r0, 0
+    JNE sys_err
+    LI r1, namebuf
+    CALL fs_lookup
+    MOV r10, r0
+    CMPI r10, 0
+    JEQ sys_err
+    LB r3, [r10+D_KIND]
+    CMPI r3, 1
+    JNE unlink_file
+    LI r1, rm_mark
+    LI r2, DIR_MAX*SEC_ENTRIES
+    CALL memzero
+    MOV r1, r10
+    CALL entry_id
+    LI r9, rm_mark            ; rm_mark[numero de entrada] = 1 si se va
+    ADD r2, r9, r0
+    ADDI r2, r2, -1
+    LI r3, 1
+    SB r3, [r2]
+rmtree_pass:                  ; se repite hasta que una pasada no marca nada
+    LI r13, 0
+    LI r11, dir_cache
+    LI r12, 0
+rmtree_scan:
+    LB r6, [r11+D_USED]
+    CMPI r6, 1
+    JNE rmtree_scan_next
+    ADD r4, r9, r12
+    LB r6, [r4]
+    CMPI r6, 0
+    JNE rmtree_scan_next
+    LB r6, [r11+D_PARENT]     ; en un disco danado puede haber cualquier numero
+    CMPI r6, 1
+    JLT rmtree_scan_next
+    LI r5, fs_entries
+    LW r5, [r5]
+    CMP r6, r5
+    JGT rmtree_scan_next
+    ADD r5, r9, r6
+    ADDI r5, r5, -1
+    LB r6, [r5]
+    CMPI r6, 0
+    JEQ rmtree_scan_next
+    LI r6, 1
+    SB r6, [r4]
+    LI r13, 1
+rmtree_scan_next:
+    ADDI r11, r11, D_ENTRY
+    ADDI r12, r12, 1
+    LI r5, fs_entries
+    LW r5, [r5]
+    CMP r12, r5
+    JLT rmtree_scan
+    CMPI r13, 0
+    JNE rmtree_pass
+    LI r11, dir_cache         ; nada de lo marcado puede estar abierto
+    LI r12, 0
+rmtree_busy:
+    ADD r4, r9, r12
+    LB r6, [r4]
+    CMPI r6, 0
+    JEQ rmtree_busy_next
+    MOV r1, r11
+    CALL entry_open
+    CMPI r0, 0
+    JNE sys_err
+rmtree_busy_next:
+    ADDI r11, r11, D_ENTRY
+    ADDI r12, r12, 1
+    LI r5, fs_entries
+    LW r5, [r5]
+    CMP r12, r5
+    JLT rmtree_busy
+    LI r4, proc_table         ; ni ser la carpeta actual de un proceso
+    LI r5, NPROC
+rmtree_cwd:
+    LW r6, [r4+P_STATE]
+    CMPI r6, ST_FREE
+    JEQ rmtree_cwd_next
+    LW r6, [r4+P_CWD]
+    CMPI r6, 1
+    JLT rmtree_cwd_next
+    LI r3, fs_entries
+    LW r3, [r3]
+    CMP r6, r3
+    JGT rmtree_cwd_next
+    ADD r3, r9, r6
+    ADDI r3, r3, -1
+    LB r3, [r3]
+    CMPI r3, 0
+    JNE sys_err
+rmtree_cwd_next:
+    ADDI r4, r4, P_SIZE
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE rmtree_cwd
+    LI r11, dir_cache
+    LI r12, 0
+rmtree_del:
+    ADD r4, r9, r12
+    LB r6, [r4]
+    CMPI r6, 0
+    JEQ rmtree_del_next
+    LW r1, [r11+D_FIRST]
+    CALL fs_free_chain
+    MOV r1, r11
+    LI r2, D_ENTRY
+    CALL memzero
+rmtree_del_next:
+    ADDI r11, r11, D_ENTRY
+    ADDI r12, r12, 1
+    LI r5, fs_entries
+    LW r5, [r5]
+    CMP r12, r5
+    JLT rmtree_del
     CALL fs_flush
     JMP sys_ok
 
@@ -4633,6 +4829,7 @@ net_buf:    .space 256        ; la trama que entra o sale
 net_ports:  .space NPORT*N_SIZE
 win_table:  .space NWIN*W_SIZE
 namebuf:    .space 24
+rm_mark:    .space DIR_MAX*SEC_ENTRIES   ; sys_rmtree: las entradas que se van
 lk_parent:  .word 0           ; carpeta donde busca fs_lookup (0 la raiz)
 path_slash: .word 0           ; la ultima ruta recorrida tenia alguna barra
 pathbuf:    .space PATH_MAX

@@ -20,6 +20,8 @@
 .equ SYS_WRITE, 14    ; r1 = descriptor, r2 = bufer, r3 = bytes; devuelve los escritos (menos = disco lleno) o -1
 .equ SYS_CLOSE, 15    ; r1 = descriptor
 .equ SYS_SEEK, 47     ; r1 = descriptor (abierto en modo 0 o 3), r2 = posicion de 0 al tamano, o -1 para el final; devuelve donde quedo, o -1
+.equ SYS_TRUNC, 48    ; r1 = descriptor (abierto en modo 3), r2 = tamano nuevo, de 0 al que tiene: el archivo queda de ese largo
+                      ; y lo que sobra vuelve al disco; devuelve el tamano, o -1. Si la posicion quedaba mas alla, pasa al final
 .equ SYS_UNLINK, 16   ; r1 = nombre; devuelve 0 o -1
 .equ SYS_READDIR, 17  ; r1 = indice, r2 = bufer de 24 bytes (nombre[20], tamano); 1 un archivo de la carpeta actual, 2 una carpeta,
                       ; 3 en uso en otra carpeta, 0 vacia, -1 no hay mas
@@ -81,3 +83,5 @@
 .equ SYS_MKDIR, 44    ; r1 = ruta: crea una carpeta (hasta 3 una adentro de otra); 0 o -1
 .equ SYS_CHDIR, 45    ; r1 = ruta de una carpeta: pasa a ser la actual; 0 o -1
 .equ SYS_GETCWD, 46   ; r1 = bufer de 64 bytes: deja la ruta de la carpeta actual ("/" es la raiz); 0 o -1
+.equ SYS_RMTREE, 49   ; r1 = ruta: borra una carpeta con todo lo que tiene adentro (o un archivo, como SYS_UNLINK); 0 o -1.
+                      ; No borra nada si adentro hay un archivo abierto o un proceso parado; la raiz no se puede nombrar

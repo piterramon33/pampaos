@@ -1080,7 +1080,7 @@ s_help:
     .ascii "  cat ARCHIVO        muestra un archivo\n"
     .ascii "  escribir ARCHIVO TEXTO\n"
     .ascii "  cp ORIGEN DESTINO  copia un archivo\n"
-    .ascii "  rm ARCHIVO         borra un archivo, o una carpeta vacia\n"
+    .ascii "  rm ARCHIVO         borra un archivo o una carpeta vacia; rm -r, con todo\n"
     .ascii "  mkdir CARPETA      crea una carpeta\n"
     .ascii "  mv ORIGEN DESTINO  cambia el nombre, o muda un archivo a una carpeta\n"
     .ascii "Donde va un archivo puede ir una ruta: cat docs/nota, cp nota /docs/copia\n"

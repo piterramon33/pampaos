@@ -1,0 +1,38 @@
+// cortar ARCHIVO TAMANO: deja el archivo de TAMANO bytes y le devuelve al
+// disco lo que sobra. No lo agranda. Muestra abrir en modo 3 y cortar().
+//   escribir nota hola mundo
+//   cortar nota 4
+
+func principal(args) {
+  var nombre[16];       // 16 numeros = 64 bytes
+  var i = 0;
+  var n = 0;
+  var tam = 0;
+  var cifras = 0;
+  var fd;
+  mientras (byte(args, i) != 0 && byte(args, i) != ' ' && n < 63) {
+    ponerbyte(nombre, n, byte(args, i));
+    n = n + 1;
+    i = i + 1;
+  }
+  ponerbyte(nombre, n, 0);
+  si (byte(args, i) == ' ') { i = i + 1; }
+  mientras (byte(args, i) >= '0' && byte(args, i) <= '9' && cifras < 9) {
+    tam = tam * 10 + byte(args, i) - '0';
+    cifras = cifras + 1;
+    i = i + 1;
+  }
+  si (n == 0 || cifras == 0 || byte(args, i) != 0) {
+    escribir("uso: cortar ARCHIVO TAMANO\n");
+    devolver;
+  }
+  fd = abrir(nombre, 3);
+  si (fd < 0) {
+    escribir("cortar: no se pudo abrir ese archivo\n");
+    devolver;
+  }
+  si (cortar(fd, tam) < 0) {
+    escribir("cortar: el archivo es mas corto que eso\n");
+  }
+  cerrar(fd);
+}

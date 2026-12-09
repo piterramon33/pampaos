@@ -121,7 +121,7 @@ test('el directorio tiene un límite de 128 archivos', async () => {
     prepare: (d) => { for (let i = pfs.list(d).length; i < pfs.PFS.DIR_ENTRIES; i++) pfs.write(d, `f${i}`, pattern(10, i)); },
   });
   assert.match(m.command('escribir uno mas'), /no se pudo crear/);
-  m.command('rm f40');
+  m.command(`rm f${pfs.PFS.DIR_ENTRIES - 1}`);
   assert.doesNotMatch(m.command('escribir uno mas'), /no se pudo/);
   assert.equal(text(pfs.read(m.disk, 'uno')), 'mas\n');
 });

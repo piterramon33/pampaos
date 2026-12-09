@@ -783,7 +783,7 @@ const ROADMAP = [
   ['done', 'Asignador de memoria'],
   ['partial', 'Shell (comandos, tuberías, redirección, variables y guiones; sin historial, condiciones ni bucles)'],
   ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco, pantalla, ratón)'],
-  ['partial', 'Sistema de archivos (con carpetas, agregar al final y escribir en el medio; sin permisos ni fechas)'],
+  ['partial', 'Sistema de archivos (con carpetas, agregar al final, escribir en el medio y achicar; sin permisos ni fechas)'],
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],
   ['partial', 'Gestor de ventanas (mover, traer al frente, cerrar; sin cambiar de tamaño)'],
   ['partial', 'Kit de interfaz gráfica (botones, texto y eventos de clic)'],
