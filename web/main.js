@@ -757,7 +757,7 @@ $('btn-compile').addEventListener('click', async () => {
     pfs.write(copy, name, bytes);
     if (file) pfs.write(copy, file, Uint8Array.from(source, (c) => c.charCodeAt(0)));
   } catch (e) {
-    codeStatus(`No se pudo guardar: ${e.message}. Borrá archivos con rm o usá "Formatear disco".`, true);
+    codeStatus(/solo lectura/.test(e.message) ? `No se pudo guardar: ${e.message}.` : `No se pudo guardar: ${e.message}. Borrá archivos con rm o usá "Formatear disco".`, true);
     return;
   }
   disk = copy;
@@ -783,7 +783,7 @@ const ROADMAP = [
   ['done', 'Asignador de memoria'],
   ['partial', 'Shell (comandos, tuberías, redirección, variables y guiones; sin historial, condiciones ni bucles)'],
   ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco, pantalla, ratón)'],
-  ['partial', 'Sistema de archivos (con carpetas, agregar al final, escribir en el medio y achicar; sin permisos ni fechas)'],
+  ['partial', 'Sistema de archivos (con carpetas, agregar al final, escribir en el medio, achicar y solo lectura; sin usuarios ni fechas)'],
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],
   ['partial', 'Gestor de ventanas (mover, traer al frente, cerrar; sin cambiar de tamaño)'],
   ['partial', 'Kit de interfaz gráfica (botones, texto y eventos de clic)'],

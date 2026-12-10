@@ -102,7 +102,7 @@ function entries(disk) {
     if (disk[at + 28] !== 1) continue;
     out.push({
       at, id: i + 1, name: entryName(disk, at), size: v.getInt32(at + 20, true), first: v.getInt32(at + 24, true),
-      dir: disk[at + 29] === 1, parent: disk[at + 30],
+      dir: disk[at + 29] === 1, parent: disk[at + 30], locked: disk[at + 31] === 1,
     });
   }
   return out;
@@ -144,7 +144,7 @@ export function list(disk, path = '') {
     parent = e.id;
   }
   return entries(disk).filter((x) => x.parent === parent)
-    .map(({ name, size, dir }) => (dir ? { name, size, dir } : { name, size }));
+    .map(({ name, size, dir, locked }) => (dir ? { name, size, dir } : locked ? { name, size, locked } : { name, size }));
 }
 
 // Dónde está la primera entrada libre del directorio, o -1.
@@ -204,10 +204,26 @@ function content(disk, e) {
   return out;
 }
 
-// Borra un archivo, o una carpeta vacía.
-export function remove(disk, name) {
+// Dice si un archivo está marcado de solo lectura.
+export function isLocked(disk, path) {
+  return find(disk, path)?.locked === true;
+}
+
+// Pone o saca la marca de solo lectura de un archivo. Devuelve false si no
+// existe o es una carpeta.
+export function protect(disk, path, on = true) {
+  const e = find(disk, path);
+  if (!e || e.dir) return false;
+  disk[e.at + 31] = on ? 1 : 0;
+  return true;
+}
+
+// Borra un archivo, o una carpeta vacía. Uno de solo lectura no se borra
+// (salvo con force, que es para reinstalar el sistema).
+export function remove(disk, name, { force = false } = {}) {
   const e = find(disk, name);
   if (!e) return false;
+  if (e.locked && !force) return false;
   if (e.dir && entries(disk).some((x) => x.parent === e.id)) return false;
   const v = view(disk);
   for (const s of chain(disk, e.first, e.size)) v.setInt32(FAT_AT + 4 * s, 0, true);
@@ -284,13 +300,17 @@ export function upgrade(disk) {
 }
 
 // Crea o reemplaza un archivo. La carpeta de la ruta tiene que existir.
-export function write(disk, path, bytes) {
+// Uno de solo lectura no se reemplaza, salvo con force (para reinstalar el
+// sistema): ahí cambia el contenido y la marca queda.
+export function write(disk, path, bytes, { force = false } = {}) {
   const where = locate(disk, path);
   if (!where) throw new Error(`no existe la carpeta de "${path}"`);
   const { name, parent } = where;
   if (!NAME.test(name) || name === '.' || name === '..') throw new Error(`nombre de archivo no admitido: "${path}"`);
-  if (find(disk, path)?.dir) throw new Error(`"${path}" es una carpeta`);
-  remove(disk, path);
+  const old = find(disk, path);
+  if (old?.dir) throw new Error(`"${path}" es una carpeta`);
+  if (old?.locked && !force) throw new Error(`"${path}" es de solo lectura (la marca se saca con proteger -n)`);
+  remove(disk, path, { force });
   const v = view(disk);
   const need = Math.ceil(bytes.length / SECTOR_SIZE);
   if (need > freeSectors(disk)) throw new Error(`no hay lugar en el disco para "${name}"`);
@@ -314,4 +334,5 @@ export function write(disk, path, bytes) {
   v.setInt32(at + 24, need ? sectors[0] : 0, true);
   disk[at + 28] = 1;
   disk[at + 30] = parent;
+  if (old?.locked) disk[at + 31] = 1;
 }

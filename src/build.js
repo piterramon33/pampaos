@@ -12,7 +12,7 @@ import * as pfs from './pfs.js';
 
 export const PROGRAMS = [
   'idle', 'sh',
-  'ls', 'cat', 'escribir', 'cp', 'rm', 'df', 'mkdir', 'mv',
+  'ls', 'cat', 'escribir', 'cp', 'rm', 'df', 'mkdir', 'mv', 'proteger',
   'hola', 'contar', 'primos', 'crash', 'bucle',
 ];
 
@@ -216,8 +216,9 @@ export function joinDisks(disks) {
 
 // Deja en la raíz del disco los programas del sistema. Si alguien hizo una
 // carpeta con el nombre de uno, la carpeta se queda y ese programa falta.
+// Uno marcado de solo lectura se reinstala igual y conserva la marca.
 export function installPrograms(disk, programs) {
-  for (const [name, bytes] of Object.entries(programs)) if (!pfs.isDir(disk, name)) pfs.write(disk, name, bytes);
+  for (const [name, bytes] of Object.entries(programs)) if (!pfs.isDir(disk, name)) pfs.write(disk, name, bytes, { force: true });
   return disk;
 }
 

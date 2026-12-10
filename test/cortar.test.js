@@ -250,8 +250,8 @@ test('rm -r borra una carpeta con todo lo que tiene adentro y nada más', async 
   assert.equal(m.run('rm -r a/b/nota'), '', 'a un archivo lo borra como rm');
   assert.equal(m.run('rm -r z/b'), '');
   assert.deepEqual(m.names('z'), ['nota']);
-  assert.equal(m.run('rm -r noesta'), 'no se pudo borrar (no existe, o adentro hay algo en uso): no se borro nada\n');
-  assert.equal(m.run('rm -r a/noesta/b'), 'no se pudo borrar (no existe, o adentro hay algo en uso): no se borro nada\n');
+  assert.equal(m.run('rm -r noesta'), 'no se pudo borrar (no existe, o adentro hay algo en uso o de solo lectura): no se borro nada\n');
+  assert.equal(m.run('rm -r a/noesta/b'), 'no se pudo borrar (no existe, o adentro hay algo en uso o de solo lectura): no se borro nada\n');
   for (const bad of ['rm', 'rm -r', 'rm -r ', 'rm -x a', 'rm -ra']) assert.match(m.run(bad), /^uso: rm ARCHIVO, o rm -r CARPETA/, bad);
   assert.deepEqual(m.own(), ['a/', 'nota', 'z/']);
 

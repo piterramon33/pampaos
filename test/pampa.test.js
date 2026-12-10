@@ -331,7 +331,7 @@ test('la ayuda de la shell se muestra entera', async () => {
   const out = m.command('ayuda');
   assert.match(out, /Comandos internos:/);
   assert.match(out, /\n  cd CARPETA .*\n  vars .*\n  correr ARCHIVO .*\n/);
-  assert.match(out, /\n  ls \[CARPETA\] .*\n(.*\n){3}  rm ARCHIVO .*\n  mkdir CARPETA .*\n  mv ORIGEN DESTINO .*\nDonde va un archivo puede ir una ruta: .*\n/);
+  assert.match(out, /\n  ls \[CARPETA\] .*\n(.*\n){3}  rm ARCHIVO .*\n  mkdir CARPETA .*\n  mv ORIGEN DESTINO .*\n  proteger ARCHIVO .*\nDonde va un archivo puede ir una ruta: .*\n/);
   assert.match(out, /dibujo +pintar con el raton en la pantalla grafica\n(.*\n){3}  bg editor ARCHIVO .*\n(.*\n){2}  paq lista .*\n  bd  .*\n  resumen ARCHIVO .*\n  cifra .*\n  cadena .*\nTuberias: .*\n  ls \| wc .*\n  ls \| guardar lista .*\nRedireccion: .*\n  hola >> saludo .*\nVariables: .*\n  \\> o .*\nJuegos .*\n  tero .*\nRed .*\n  navegador 2\/ .*\n  bg servidor .*\nCtrl\+C corta el programa en primer plano\.\npampa> $/);
 });
 

@@ -15,7 +15,7 @@
 
 ; Archivos. Los nombres tienen hasta 19 caracteres; el tercer argumento va en r3.
 .equ SYS_OPEN, 12     ; r1 = nombre, r2 = modo (0 leer, 1 escribir desde cero, 2 agregar al final, 3 cambiar: leer y escribir sobre lo que hay; 1 y 2 lo crean si no esta); devuelve un descriptor o -1.
-                      ; Falla si se quiere escribir uno que alguien tiene abierto, o leer uno que alguien esta escribiendo
+                      ; Falla si se quiere escribir uno que alguien tiene abierto o que es de solo lectura (SYS_PROTECT), o leer uno que alguien esta escribiendo
 .equ SYS_READ, 13     ; r1 = descriptor, r2 = bufer, r3 = bytes; devuelve los leidos (0 = fin) o -1
 .equ SYS_WRITE, 14    ; r1 = descriptor, r2 = bufer, r3 = bytes; devuelve los escritos (menos = disco lleno) o -1
 .equ SYS_CLOSE, 15    ; r1 = descriptor
@@ -26,6 +26,9 @@
 .equ SYS_READDIR, 17  ; r1 = indice, r2 = bufer de 24 bytes (nombre[20], tamano); 1 un archivo de la carpeta actual, 2 una carpeta,
                       ; 3 en uso en otra carpeta, 0 vacia, -1 no hay mas
 .equ SYS_DISKFREE, 18 ; devuelve los sectores libres (de 512 bytes)
+.equ SYS_PROTECT, 50  ; r1 = nombre de un archivo, r2 = 1 lo deja de solo lectura, 0 le saca la marca, -1 solo pregunta; devuelve
+                      ; como quedo (1 o 0), o -1. Uno de solo lectura se lee y se ejecuta, pero no se abre para escribir (modos 1, 2 y 3),
+                      ; ni se borra, ni se renombra, ni lo reemplaza otro. No se marca uno que alguien esta escribiendo, ni una carpeta
 .equ SYS_RENAME, 30   ; r1 = nombre actual, r2 = nombre nuevo (si existe, lo reemplaza); devuelve 0 o -1
 
 ; Pantalla de 320x200 y raton. En estas llamadas r1 apunta a una lista de

@@ -40,5 +40,5 @@ exit:
 .include "os/lib/ulib.inc"
 
 s_usage:  .asciz "uso: rm ARCHIVO, o rm -r CARPETA para borrarla con lo que tiene adentro\n"
-s_failed: .asciz "no se pudo borrar (no existe, esta en uso o es una carpeta con algo adentro: para esa, rm -r)\n"
-s_busy:   .asciz "no se pudo borrar (no existe, o adentro hay algo en uso): no se borro nada\n"
+s_failed: .asciz "no se pudo borrar (no existe, esta en uso, es de solo lectura o es una carpeta con algo adentro: para esa, rm -r)\n"
+s_busy:   .asciz "no se pudo borrar (no existe, o adentro hay algo en uso o de solo lectura): no se borro nada\n"

@@ -22,6 +22,7 @@ var dicho = 0;      // ya se explico por que no se puede
 var copia = -1;     // si es un archivo, cada renglon leido se copia ahi
 var obj;            // el nombre que buscan las acciones 4 y 5
 var hallado;
+var trabado;        // algun archivo instalado es de solo lectura
 var espacio;        // sectores que hacen falta
 var nuevos;         // lugares del directorio que hacen falta
 var propio;         // el .inst de la version instalada, o 0
@@ -190,6 +191,7 @@ func recorrer(arch, base, accion, cuerpos) {
       cerrar(f);
     }
     si (accion == 3) { borrar(o); }
+    si (accion == 8) { si (proteger(o, 0 - 1) == 1) { decir("paq: ", o, " es de solo lectura (se le saca con proteger -n)\n"); trabado = 1; } }
     si (accion == 5 && igual(o, obj)) { hallado = 1; }
     si (accion == 7) { escribir("  "); escribir(o); escribir("  "); escribir_num(t); escribir(" bytes\n"); }
     si (cuerpos && accion != 2) { si (pasar(fd, -1, t) == 0) { r = -1; } }
@@ -197,6 +199,15 @@ func recorrer(arch, base, accion, cuerpos) {
   cerrar(fd);
   si (r < 0) { devolver -1; }
   devolver v;
+}
+
+// Avisa si la lista de lo instalado (nb) o alguno de sus archivos es de solo
+// lectura: paq no podria borrarlos, asi que no empieza.
+func trabados(base) {
+  trabado = 0;
+  si (proteger(nb, 0 - 1) == 1) { decir("paq: ", nb, " es de solo lectura (se le saca con proteger -n)\n"); trabado = 1; }
+  recorrer(nb, base, 8, 0);
+  devolver trabado;
 }
 
 func instalar(base) {
@@ -230,6 +241,7 @@ func instalar(base) {
 
   // Desde aca se escribe. Primero la lista de archivos, despues los archivos:
   // si algo se corta en el medio, "paq quitar" sabe que borrar.
+  si (ant != 0) { si (trabados(base)) { devolver; } }
   si (ant != 0) { recorrer(nb, base, 3, 0); }
   out = abrir("paq.tmp", 1);
   si (out < 0) { mal = 1; }
@@ -283,6 +295,7 @@ func quitar(base) {
     i = i + 1;
     r = entrada_dir(i, e);
   }
+  si (trabados(base)) { devolver; }
   recorrer(nb, base, 3, 0);
   borrar(nb);
   decir(base, " quitado", "\n");

@@ -54,6 +54,17 @@ bytes:
     CALL u_putdec
     LI r1, s_bytes
     CALL u_puts
+    LI r1, entry              ; ls ya esta parado en la carpeta: alcanza el nombre
+    LI r2, -1
+    LI r0, SYS_PROTECT
+    SYSCALL
+    CMPI r0, 1
+    JNE plain
+    LI r1, s_lock
+    CALL u_puts
+plain:
+    LI r1, 10
+    CALL u_putc
 skip:
     ADDI r8, r8, 1
     JMP next
@@ -63,7 +74,8 @@ done:
 
 .include "os/lib/ulib.inc"
 
-s_bytes:   .asciz " bytes\n"
+s_bytes:   .asciz " bytes"
+s_lock:    .asciz ", solo lectura"
 s_dir:     .asciz "carpeta\n"
 s_missing: .asciz "no existe esa carpeta\n"
     .align 4

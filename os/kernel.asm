@@ -177,6 +177,7 @@
 .equ D_USED,    28            ; un byte: 1 = en uso
 .equ D_KIND,    29            ; un byte: 0 archivo, 1 carpeta
 .equ D_PARENT,  30            ; un byte: la carpeta donde esta (0 la raiz, o numero de entrada + 1)
+.equ D_LOCK,    31            ; un byte: 1 = de solo lectura (solo archivos)
 .equ PATH_MAX,  64            ; una ruta, con el 0 final
 .equ DEPTH_MAX, 3             ; carpetas una adentro de otra
 .equ D_ENTRY,   32
@@ -548,6 +549,8 @@ sys_entry:
     JEQ sys_trunc
     CMPI r0, SYS_RMTREE
     JEQ sys_rmtree
+    CMPI r0, SYS_PROTECT
+    JEQ sys_protect
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -1753,6 +1756,9 @@ open_write:
     JEQ sys_err
     JMP open_create
 open_exists:
+    LB r6, [r10+D_LOCK]       ; ni uno de solo lectura
+    CMPI r6, 1
+    JEQ sys_err
     MOV r1, r10               ; no se pisa un archivo que alguien tiene abierto
     CALL entry_open
     CMPI r0, 0
@@ -2195,6 +2201,13 @@ unlink_cwd_next:
     CMPI r5, 0
     JNE unlink_cwd
 unlink_file:
+    LB r3, [r10+D_KIND]       ; un archivo de solo lectura no se borra
+    CMPI r3, 0                ; (en una carpeta ese byte no cuenta)
+    JNE unlink_go
+    LB r3, [r10+D_LOCK]
+    CMPI r3, 1
+    JEQ sys_err
+unlink_go:
     MOV r1, r10
     CALL entry_open
     CMPI r0, 0
@@ -2278,6 +2291,13 @@ rmtree_busy:
     LB r6, [r4]
     CMPI r6, 0
     JEQ rmtree_busy_next
+    LB r6, [r11+D_KIND]       ; ni ser un archivo de solo lectura
+    CMPI r6, 0
+    JNE rmtree_unlocked
+    LB r6, [r11+D_LOCK]
+    CMPI r6, 1
+    JEQ sys_err
+rmtree_unlocked:
     MOV r1, r11
     CALL entry_open
     CMPI r0, 0
@@ -2349,6 +2369,13 @@ sys_rename:
     MOV r10, r0               ; r10 = el archivo que cambia de nombre
     CMPI r10, 0
     JEQ sys_err
+    LB r3, [r10+D_KIND]       ; un archivo de solo lectura se queda con su nombre
+    CMPI r3, 0
+    JNE rename_unlocked
+    LB r3, [r10+D_LOCK]
+    CMPI r3, 1
+    JEQ sys_err
+rename_unlocked:
     MOV r1, r10
     CALL entry_open
     CMPI r0, 0
@@ -2378,6 +2405,9 @@ rename_file:
     LB r3, [r11+D_KIND]       ; y nada reemplaza a una carpeta
     CMPI r3, 1
     JEQ sys_err
+    LB r3, [r11+D_LOCK]       ; ni a un archivo de solo lectura
+    CMPI r3, 1
+    JEQ sys_err
     MOV r1, r11
     CALL entry_open
     CMPI r0, 0
@@ -2399,6 +2429,50 @@ rename_set:
     LW r4, [r4]
     SB r4, [r10+D_PARENT]
     CALL fs_flush
+    JMP sys_ok
+
+; protect: r1 = nombre de un archivo, r2 = 1 lo deja de solo lectura, 0 le
+; saca la marca, -1 solo pregunta -> como quedo (1 o 0). La marca es un byte
+; de la entrada de directorio, que antes sobraba: un disco anterior lo tiene
+; en 0. No se marca un archivo que alguien esta escribiendo, porque seguiria
+; cambiando con la marca puesta.
+sys_protect:
+    MOV r12, r2
+    CALL path_leaf
+    CMPI r0, 0
+    JNE sys_err
+    LI r1, namebuf
+    CALL fs_lookup
+    MOV r10, r0
+    CMPI r10, 0
+    JEQ sys_err
+    LB r3, [r10+D_KIND]
+    CMPI r3, 0
+    JNE sys_err
+    CMPI r12, -1
+    JEQ protect_get
+    CMPI r12, 0
+    JLT sys_err
+    CMPI r12, 1
+    JGT sys_err
+    LB r3, [r10+D_LOCK]
+    CMP r3, r12
+    JEQ protect_get
+    CMPI r12, 1
+    JNE protect_set
+    MOV r1, r10
+    CALL entry_writer
+    CMPI r0, 0
+    JNE sys_err
+protect_set:
+    SB r12, [r10+D_LOCK]
+    PUSH r10
+    CALL fs_flush
+    POP r10
+protect_get:
+    LB r0, [r10+D_LOCK]
+    CMPI r0, 1
+    JEQ sys_ret
     JMP sys_ok
 
 ; mkdir: r1 = ruta de la carpeta nueva

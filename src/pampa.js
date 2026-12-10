@@ -74,6 +74,7 @@ const SYSCALLS = {
   mover: [47, 2],
   cortar: [48, 2],
   borrar_todo: [49, 1],
+  proteger: [50, 2],
   milis: [37, 0],
   dormir: [38, 1],
   presentar: [39, 1],
