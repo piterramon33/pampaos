@@ -13,11 +13,15 @@
 //                   nombre[20] terminado en 0, tamaño, primer sector y tres
 //                   bytes: en uso (1), tipo (0 archivo, 1 carpeta) y la
 //                   carpeta donde está (0 la raíz, o número de entrada + 1)
-//   sectores 25...  datos
+//   sector 25       fechas: una palabra por entrada del directorio, con los
+//                   segundos desde 1970 (en hora local) de la última vez que
+//                   cambió; 0 = sin fecha
+//   sectores 26...  datos
 //
-// Eso es la versión 2. La versión 1 tenía el directorio en los sectores
-// 17-20 (64 entradas) y los datos desde el 21; se sigue leyendo y
-// escribiendo tal cual, y `upgrade` la pasa a la 2 sin perder nada.
+// Eso es la versión 3. La 2 no tenía el sector de fechas (datos desde el 25)
+// y la 1 tenía además el directorio en los sectores 17-20 (64 entradas) y los
+// datos desde el 21. Las dos se siguen leyendo y escribiendo tal cual, sin
+// fechas, y `upgrade` las pasa a la 3 sin perder nada.
 //
 // Las carpetas son entradas de la misma tabla: organizan, pero no agregan
 // lugar (siguen siendo 128 entradas en total). Un disco de antes de las
@@ -29,12 +33,13 @@ import { SECTOR_SIZE } from './isa.js';
 
 export const PFS = {
   MAGIC: 0x31534650, // "PFS1"
-  VERSION: 2,
+  VERSION: 3,
   FAT_START: 1,
   FAT_SECTORS: 16,
   DIR_START: 17,
-  DIR_SECTORS: 8, // estos tres son los de la versión 2;
-  DATA_START: 25, // los de un disco dado salen de `layout`
+  DIR_SECTORS: 8, // estos tres son los de la versión 3;
+  DATES_START: 25, // los de un disco dado salen de `layout`
+  DATA_START: 26,
   DIR_ENTRIES: 128,
   ENTRY_SIZE: 32,
   NAME_SIZE: 20, // 19 caracteres más el 0 final
@@ -48,7 +53,9 @@ const END = -1;
 
 const view = (disk) => new DataView(disk.buffer, disk.byteOffset, disk.byteLength);
 
+const VERSIONS = [1, 2, 3];
 const dirSectorsOf = (version) => (version === 1 ? 4 : PFS.DIR_SECTORS);
+const dateSectorsOf = (version) => (version >= 3 ? 1 : 0);
 
 // Cómo está repartido un disco, según su versión.
 export function layout(disk) {
@@ -58,14 +65,15 @@ export function layout(disk) {
     version,
     dirSectors,
     entries: dirSectors * (SECTOR_SIZE / PFS.ENTRY_SIZE),
-    dataStart: PFS.DIR_START + dirSectors,
+    dates: dateSectorsOf(version) ? PFS.DIR_START + dirSectors : 0, // el sector de fechas, o 0
+    dataStart: PFS.DIR_START + dirSectors + dateSectorsOf(version),
   };
 }
 
-// Crea un disco vacío ya formateado. La versión 1 queda para las pruebas.
+// Crea un disco vacío ya formateado. Las versiones 1 y 2 quedan para las pruebas.
 export function format(sectors = PFS.MAX_SECTORS, version = PFS.VERSION) {
-  if (version !== 1 && version !== PFS.VERSION) throw new Error('versión de disco no admitida');
-  const dataStart = PFS.DIR_START + dirSectorsOf(version);
+  if (!VERSIONS.includes(version)) throw new Error('versión de disco no admitida');
+  const dataStart = PFS.DIR_START + dirSectorsOf(version) + dateSectorsOf(version);
   if (sectors <= dataStart || sectors > PFS.MAX_SECTORS) throw new Error('tamaño de disco no admitido');
   const disk = new Uint8Array(sectors * SECTOR_SIZE);
   const v = view(disk);
@@ -82,7 +90,7 @@ export function isValid(disk) {
   const v = view(disk);
   const sectors = v.getInt32(8, true);
   const version = v.getInt32(4, true);
-  return v.getInt32(0, true) === PFS.MAGIC && (version === 1 || version === PFS.VERSION)
+  return v.getInt32(0, true) === PFS.MAGIC && VERSIONS.includes(version)
     && sectors === disk.length / SECTOR_SIZE && sectors <= PFS.MAX_SECTORS
     && sectors > layout(disk).dataStart;
 }
@@ -96,13 +104,14 @@ function entryName(disk, at) {
 function entries(disk) {
   const v = view(disk);
   const out = [];
-  const count = layout(disk).entries;
+  const { entries: count, dates } = layout(disk);
   for (let i = 0; i < count; i++) {
     const at = DIR_AT + i * PFS.ENTRY_SIZE;
     if (disk[at + 28] !== 1) continue;
     out.push({
       at, id: i + 1, name: entryName(disk, at), size: v.getInt32(at + 20, true), first: v.getInt32(at + 24, true),
       dir: disk[at + 29] === 1, parent: disk[at + 30], locked: disk[at + 31] === 1,
+      date: dates ? Math.max(0, v.getInt32(dates * SECTOR_SIZE + 4 * i, true)) : 0,
     });
   }
   return out;
@@ -135,7 +144,8 @@ export function isDir(disk, path) {
   return find(disk, path)?.dir === true;
 }
 
-// Lo que hay en una carpeta (sin argumento, la raíz).
+// Lo que hay en una carpeta (sin argumento, la raíz). `date` solo aparece en
+// lo que tiene fecha.
 export function list(disk, path = '') {
   let parent = 0;
   if (String(path).split('/').some(Boolean)) {
@@ -144,7 +154,27 @@ export function list(disk, path = '') {
     parent = e.id;
   }
   return entries(disk).filter((x) => x.parent === parent)
-    .map(({ name, size, dir, locked }) => (dir ? { name, size, dir } : locked ? { name, size, locked } : { name, size }));
+    .map(({ name, size, dir, locked, date }) => {
+      const item = dir ? { name, size, dir } : locked ? { name, size, locked } : { name, size };
+      if (date) item.date = date;
+      return item;
+    });
+}
+
+// Anota la fecha de la entrada que está en `at` (0 = sin fecha), si el disco
+// las guarda.
+function stamp(disk, at, date) {
+  const { dates } = layout(disk);
+  if (!dates) return;
+  view(disk).setInt32(dates * SECTOR_SIZE + 4 * ((at - DIR_AT) / PFS.ENTRY_SIZE), date > 0 ? date : 0, true);
+}
+
+// Cuándo cambió por última vez un archivo o una carpeta: segundos desde 1970
+// en hora local, 0 si no tiene fecha (o el disco no las guarda) y null si no
+// existe.
+export function dateOf(disk, path) {
+  const e = find(disk, path);
+  return e ? e.date : null;
 }
 
 // Dónde está la primera entrada libre del directorio, o -1.
@@ -154,8 +184,9 @@ function freeEntry(disk) {
   return -1;
 }
 
-// Crea una carpeta. Devuelve false si ya hay algo con ese nombre.
-export function mkdir(disk, path) {
+// Crea una carpeta. Devuelve false si ya hay algo con ese nombre. `date` es
+// la fecha que le queda (sin ella, ninguna).
+export function mkdir(disk, path, { date = 0 } = {}) {
   const at = locate(disk, path);
   if (!at) throw new Error(`no existe la carpeta de "${path}"`);
   if (!NAME.test(at.name) || at.name === '.' || at.name === '..') throw new Error(`nombre de carpeta no admitido: "${path}"`);
@@ -170,6 +201,7 @@ export function mkdir(disk, path) {
   disk[slot + 28] = 1;
   disk[slot + 29] = 1;
   disk[slot + 30] = at.parent;
+  stamp(disk, slot, date);
   return true;
 }
 
@@ -228,6 +260,7 @@ export function remove(disk, name, { force = false } = {}) {
   const v = view(disk);
   for (const s of chain(disk, e.first, e.size)) v.setInt32(FAT_AT + 4 * s, 0, true);
   disk.fill(0, e.at, e.at + PFS.ENTRY_SIZE);
+  stamp(disk, e.at, 0);
   return true;
 }
 
@@ -238,8 +271,9 @@ export function freeSectors(disk) {
   return n;
 }
 
-// Pasa un disco de la versión 1 a la 2 y devuelve la copia; el original no
-// se toca. El directorio crece sobre los sectores 21 a 24, así que lo que
+// Pasa un disco de la versión 1 o la 2 a la 3 y devuelve la copia; el
+// original no se toca. El directorio y las fechas crecen sobre los primeros
+// sectores de datos (del 21 al 25 en la 1, el 25 en la 2), así que lo que
 // haya ahí se muda a sectores libres y se corrige el enlace que llevaba a
 // cada uno. Las entradas no cambian de número (las carpetas se nombran por
 // él). Si no hay lugar, o algo del disco no cierra, falla sin devolver nada:
@@ -288,7 +322,7 @@ export function upgrade(disk) {
   if (after.length !== before.length) throw new Error('la conversión cambió el directorio');
   before.forEach((e, i) => {
     const n = after[i];
-    if (n.id !== e.id || n.name !== e.name || n.size !== e.size || n.dir !== e.dir || n.parent !== e.parent) {
+    if (n.id !== e.id || n.name !== e.name || n.size !== e.size || n.dir !== e.dir || n.parent !== e.parent || n.locked !== e.locked) {
       throw new Error('la conversión cambió el directorio');
     }
     if (e.dir) return;
@@ -301,8 +335,9 @@ export function upgrade(disk) {
 
 // Crea o reemplaza un archivo. La carpeta de la ruta tiene que existir.
 // Uno de solo lectura no se reemplaza, salvo con force (para reinstalar el
-// sistema): ahí cambia el contenido y la marca queda.
-export function write(disk, path, bytes, { force = false } = {}) {
+// sistema): ahí cambia el contenido y la marca queda. `date` es la fecha que
+// le queda al archivo (sin ella, ninguna).
+export function write(disk, path, bytes, { force = false, date = 0 } = {}) {
   const where = locate(disk, path);
   if (!where) throw new Error(`no existe la carpeta de "${path}"`);
   const { name, parent } = where;
@@ -335,4 +370,5 @@ export function write(disk, path, bytes, { force = false } = {}) {
   disk[at + 28] = 1;
   disk[at + 30] = parent;
   if (old?.locked) disk[at + 31] = 1;
+  stamp(disk, at, date);
 }

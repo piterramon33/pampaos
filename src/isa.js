@@ -90,6 +90,7 @@ export const MMIO = {
   KBD_PEEK: 0xffff0008,  // leer: próxima tecla sin sacarla, o -1
   TIMER: 0xffff0010,     // escribir: período del temporizador en ciclos (0 lo apaga)
   CLOCK: 0xffff0014,     // leer: milisegundos desde que arrancó la máquina (el reloj de pared)
+  DATE: 0xffff0018,      // leer: la fecha y la hora, en segundos desde 1970 en hora local (0 si la máquina no tiene calendario)
   // Disco de sectores de 512 bytes. Se cargan sector y dirección y después el
   // comando; la copia es inmediata y el resultado queda en DISK_STATUS.
   DISK_SECTOR: 0xffff0020, // escribir: número de sector

@@ -29,6 +29,7 @@
 .equ KBD_PEEK,    0xFFFF0008
 .equ TIMER,       0xFFFF0010
 .equ CLOCK,       0xFFFF0014
+.equ DATE,        0xFFFF0018
 .equ DISK_SECTOR, 0xFFFF0020
 .equ DISK_ADDR,   0xFFFF0024
 .equ DISK_CMD,    0xFFFF0028
@@ -805,6 +806,9 @@ dev_read:
     CMP r1, r2
     JEQ rd_timer
     LI r2, CLOCK
+    CMP r1, r2
+    JEQ rd_real
+    LI r2, DATE
     CMP r1, r2
     JEQ rd_real
     LI r2, DISK_STATUS

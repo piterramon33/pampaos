@@ -1,5 +1,6 @@
-// El directorio de 128 entradas (formato 2 del disco), los discos del formato
-// anterior, que se siguen usando tal cual, y la conversión de uno a otro.
+// El directorio de 128 entradas (desde el formato 2 del disco), los discos de
+// los formatos anteriores, que se siguen usando tal cual, y la conversión al
+// formato actual (el 3, que agrega las fechas: ver fechas.test.js).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -38,31 +39,38 @@ function tree(disk, dir = '') {
   return out;
 }
 
-test('los dos formatos: 64 entradas y datos desde el 21, o 128 y datos desde el 25', () => {
-  const v2 = pfs.format();
-  assert.deepEqual(pfs.layout(v2), { version: 2, dirSectors: 8, entries: 128, dataStart: 25 });
+test('los tres formatos: 64 entradas y datos desde el 21, 128 desde el 25, o 128 con fechas desde el 26', () => {
+  const v3 = pfs.format();
+  assert.deepEqual(pfs.layout(v3), { version: 3, dirSectors: 8, entries: 128, dates: 25, dataStart: 26 });
+  assert.equal(pfs.freeSectors(v3), PFS.MAX_SECTORS - 26);
+  const v2 = pfs.format(PFS.MAX_SECTORS, 2);
+  assert.deepEqual(pfs.layout(v2), { version: 2, dirSectors: 8, entries: 128, dates: 0, dataStart: 25 });
   assert.equal(pfs.freeSectors(v2), PFS.MAX_SECTORS - 25);
   const v1 = pfs.format(PFS.MAX_SECTORS, 1);
-  assert.deepEqual(pfs.layout(v1), { version: 1, dirSectors: 4, entries: 64, dataStart: 21 });
+  assert.deepEqual(pfs.layout(v1), { version: 1, dirSectors: 4, entries: 64, dates: 0, dataStart: 21 });
   assert.equal(pfs.freeSectors(v1), PFS.MAX_SECTORS - 21);
-  assert.ok(pfs.isValid(v1) && pfs.isValid(v2));
-  assert.throws(() => pfs.format(100, 3));
+  assert.ok(pfs.isValid(v1) && pfs.isValid(v2) && pfs.isValid(v3));
+  assert.throws(() => pfs.format(100, 4));
   assert.throws(() => pfs.format(21, 1));
-  assert.throws(() => pfs.format(25));
+  assert.throws(() => pfs.format(25, 2));
+  assert.throws(() => pfs.format(26));
   assert.ok(pfs.isValid(pfs.format(22, 1)));
+  assert.ok(pfs.isValid(pfs.format(27)));
 
   // Cada formato tiene su tope de entradas.
   for (let i = 0; i < 64; i++) pfs.write(v1, `f${i}`, bytes('x'));
   assert.throws(() => pfs.write(v1, 'uno-mas', bytes('x')), /directorio está lleno/);
   assert.throws(() => pfs.mkdir(v1, 'carpeta'), /directorio está lleno/);
-  for (let i = 0; i < 128; i++) pfs.write(v2, `f${i}`, bytes('x'));
-  assert.throws(() => pfs.write(v2, 'uno-mas', bytes('x')), /directorio está lleno/);
-  assert.equal(pfs.list(v2).length, 128);
+  for (const d of [v2, v3]) {
+    for (let i = 0; i < 128; i++) pfs.write(d, `f${i}`, bytes('x'));
+    assert.throws(() => pfs.write(d, 'uno-mas', bytes('x')), /directorio está lleno/);
+    assert.equal(pfs.list(d).length, 128);
+  }
 
   // Una versión que no se conoce no es un disco válido.
-  const v3 = pfs.format();
-  dv(v3).setInt32(4, 3, true);
-  assert.equal(pfs.isValid(v3), false);
+  const raro = pfs.format();
+  dv(raro).setInt32(4, 4, true);
+  assert.equal(pfs.isValid(raro), false);
 });
 
 test('un disco del formato anterior arranca y se usa sin convertirlo', async () => {
@@ -128,11 +136,11 @@ test('la conversión muda los sectores que pisa el directorio y no pierde nada',
   const v2 = pfs.upgrade(v1);
 
   assert.deepEqual(v1, copy, 'el disco original no se toca');
-  assert.equal(pfs.layout(v2).version, 2);
+  assert.equal(pfs.layout(v2).version, 3);
   assert.ok(pfs.isValid(v2));
   assert.deepEqual(tree(v2), tree(v1));
-  assert.equal(pfs.freeSectors(v2), pfs.freeSectors(v1) - 4);
-  for (let s = 21; s < 25; s++) {
+  assert.equal(pfs.freeSectors(v2), pfs.freeSectors(v1) - 5);
+  for (let s = 21; s < 26; s++) {
     assert.equal(dv(v2).getInt32(FAT(s), true), -1, `el sector ${s} queda reservado`);
     assert.ok(v2.subarray(s * 512, (s + 1) * 512).every((b) => b === 0));
   }
@@ -187,7 +195,7 @@ test('la conversión de un disco escrito por el kernel, con archivos vacíos y a
 
   const v2 = pfs.upgrade(v1);
   assert.deepEqual(tree(v2), tree(v1));
-  assert.equal(pfs.freeSectors(v2), pfs.freeSectors(v1) - 4);
+  assert.equal(pfs.freeSectors(v2), pfs.freeSectors(v1) - 5);
   const again = await machine({ disk: v2 });
   assert.equal(again.file('crece'), text(pfs.read(v1, 'crece')));
   again.run('hola >> crece');
@@ -199,30 +207,31 @@ test('la conversión con cadenas que cruzan la zona y con el disco justo', () =>
   // 40 sectores: en el formato anterior, datos del 21 al 39.
   const small = () => pfs.format(40, 1);
 
-  // Un archivo que entra y sale de los sectores 21 a 24.
+  // Un archivo que entra y sale de los sectores 21 a 25 (los cuatro del
+  // directorio nuevo y el de las fechas).
   let d = small();
   pfs.write(d, 'x', pattern(1024, 1)); // 21 y 22
   pfs.write(d, 'y', pattern(100, 2)); // 23
   pfs.remove(d, 'x');
-  pfs.write(d, 'z', pattern(2500, 3)); // 21, 22, 24, 25 y 26
+  pfs.write(d, 'z', pattern(3000, 3)); // 21, 22, 24, 25, 26 y 27
   let up = pfs.upgrade(d);
   assert.deepEqual(tree(up), tree(d));
-  assert.equal(pfs.freeSectors(up), pfs.freeSectors(d) - 4);
+  assert.equal(pfs.freeSectors(up), pfs.freeSectors(d) - 5);
 
-  // Los cuatro sectores ocupados y justo cuatro libres: entra.
+  // Los cinco sectores ocupados y justo cinco libres: entra.
   d = small();
-  pfs.write(d, 'zona', pattern(4 * 512, 4)); // 21 a 24
-  pfs.write(d, 'resto', pattern(11 * 512, 5)); // 25 a 35: quedan 36 a 39
-  assert.equal(pfs.freeSectors(d), 4);
+  pfs.write(d, 'zona', pattern(5 * 512, 4)); // 21 a 25
+  pfs.write(d, 'resto', pattern(9 * 512, 5)); // 26 a 34: quedan 35 a 39
+  assert.equal(pfs.freeSectors(d), 5);
   up = pfs.upgrade(d);
   assert.deepEqual(tree(up), tree(d));
   assert.equal(pfs.freeSectors(up), 0);
 
-  // Con tres libres no entra, y el disco queda como estaba.
-  for (let libres = 0; libres < 4; libres++) {
+  // Con cuatro libres no entra, y el disco queda como estaba.
+  for (let libres = 0; libres < 5; libres++) {
     d = small();
-    pfs.write(d, 'zona', pattern(4 * 512, 4));
-    pfs.write(d, 'resto', pattern((15 - libres) * 512, 5));
+    pfs.write(d, 'zona', pattern(5 * 512, 4));
+    pfs.write(d, 'resto', pattern((14 - libres) * 512, 5));
     assert.equal(pfs.freeSectors(d), libres);
     const copy = d.slice();
     assert.throws(() => pfs.upgrade(d), /no hay lugar/);
@@ -231,15 +240,16 @@ test('la conversión con cadenas que cruzan la zona y con el disco justo', () =>
 
   // Disco lleno, pero con la zona libre: no hay nada que mudar.
   d = small();
-  pfs.write(d, 'zona', pattern(4 * 512, 4));
-  pfs.write(d, 'resto', pattern(15 * 512, 5));
+  pfs.write(d, 'zona', pattern(5 * 512, 4));
+  pfs.write(d, 'resto', pattern(14 * 512, 5));
   pfs.remove(d, 'zona');
   up = pfs.upgrade(d);
   assert.deepEqual(tree(up), tree(d));
   assert.equal(pfs.freeSectors(up), 0);
 
-  // Un disco que no llega al sector 25 no se puede convertir.
+  // Un disco que no pasa del sector 26 no se puede convertir.
   assert.throws(() => pfs.upgrade(pfs.format(25, 1)), /demasiado chico/);
+  assert.throws(() => pfs.upgrade(pfs.format(26, 2)), /demasiado chico/);
   assert.throws(() => pfs.upgrade(new Uint8Array(40 * 512)), /no tiene un PFS/);
 });
 
@@ -284,13 +294,15 @@ test('al abrir un disco guardado se lo convierte y se guarda aparte como estaba'
   const opened = openStored(stored, system.programs);
   assert.equal(opened.updated, true);
   assert.equal(opened.backup, stored);
+  assert.equal(opened.backupKey, 'antes-de-128');
   assert.deepEqual(stored, copy);
-  assert.equal(pfs.layout(opened.disk).version, 2);
+  assert.equal(pfs.layout(opened.disk).version, 3);
   assert.deepEqual(tree(opened.disk), tree(stored));
 
   // Sin convertir (cuando no se pudo guardar la copia) sigue en el formato anterior.
   const kept = openStored(stored, system.programs, false);
   assert.equal(kept.backup, null);
+  assert.equal(kept.backupKey, null);
   assert.equal(pfs.layout(kept.disk).version, 1);
   assert.deepEqual(tree(kept.disk), tree(stored));
 
@@ -314,7 +326,7 @@ test('al abrir un disco guardado se lo convierte y se guarda aparte como estaba'
   // Al hacer lugar, la próxima vez se convierte.
   m.run('rm relleno');
   const later = openStored(m.settled().slice(), system.programs);
-  assert.equal(pfs.layout(later.disk).version, 2);
+  assert.equal(pfs.layout(later.disk).version, 3);
   assert.ok(later.backup);
 
   // Un disco dañado tampoco se convierte ni se actualiza: se entrega como está.

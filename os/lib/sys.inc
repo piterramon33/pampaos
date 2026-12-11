@@ -86,5 +86,10 @@
 .equ SYS_MKDIR, 44    ; r1 = ruta: crea una carpeta (hasta 3 una adentro de otra); 0 o -1
 .equ SYS_CHDIR, 45    ; r1 = ruta de una carpeta: pasa a ser la actual; 0 o -1
 .equ SYS_GETCWD, 46   ; r1 = bufer de 64 bytes: deja la ruta de la carpeta actual ("/" es la raiz); 0 o -1
+.equ SYS_NOW, 51      ; devuelve la fecha y la hora de la maquina: segundos desde 1970 en hora local, o 0 si no tiene calendario
+.equ SYS_FDATE, 52    ; r1 = ruta de un archivo o una carpeta: devuelve cuando cambio por ultima vez (como SYS_NOW), 0 si no
+                      ; tiene fecha guardada, o -1 si no existe. La fecha se anota al crearlo, escribirlo o achicarlo; cambiarle
+                      ; el nombre o la marca de solo lectura no la toca. Un disco de formato anterior al 3 no guarda fechas
+.equ SYS_DATESTR, 53  ; r1 = una fecha (mayor que 0), r2 = bufer de 17 bytes: deja "AAAA-MM-DD HH:MM" terminado en 0; 0 o -1
 .equ SYS_RMTREE, 49   ; r1 = ruta: borra una carpeta con todo lo que tiene adentro (o un archivo, como SYS_UNLINK); 0 o -1.
                       ; No borra nada si adentro hay un archivo abierto o un proceso parado; la raiz no se puede nombrar

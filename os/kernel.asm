@@ -29,6 +29,7 @@
 .equ VIDEO_ADDR,  0xFFFF0044
 .equ VIDEO_SYNC,  0xFFFF0048
 .equ CLOCK,       0xFFFF0014
+.equ DATE,        0xFFFF0018
 .equ PAD,         0xFFFF005C
 .equ MOUSE_X,     0xFFFF0050
 .equ MOUSE_Y,     0xFFFF0054
@@ -163,10 +164,10 @@
 ; Sistema de archivos PFS (el formato esta descripto en src/pfs.js)
 .equ SECTOR,       512
 .equ FS_MAGIC,     0x31534650
-.equ FS_VERSION,   2          ; la 1 (directorio de 4 sectores) tambien se monta
+.equ FS_VERSION,   3          ; la 2 (sin fechas) y la 1 (ademas, directorio de 4 sectores) tambien se montan
 .equ FAT_START,    1
 .equ FAT_SECTORS,  16
-.equ DIR_MAX,      8          ; sectores de directorio de la version 2
+.equ DIR_MAX,      8          ; sectores de directorio desde la version 2
 .equ SEC_ENTRIES,  16         ; entradas de directorio por sector
 .equ MAX_SECTORS,  2048
 .equ NAME_MAX,     20         ; con el 0 final
@@ -551,6 +552,12 @@ sys_entry:
     JEQ sys_rmtree
     CMPI r0, SYS_PROTECT
     JEQ sys_protect
+    CMPI r0, SYS_NOW
+    JEQ sys_now
+    CMPI r0, SYS_FDATE
+    JEQ sys_fdate
+    CMPI r0, SYS_DATESTR
+    JEQ sys_datestr
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -1813,6 +1820,7 @@ open_reset:
     LI r3, 0
     SW r3, [r10+D_SIZE]
     SW r3, [r10+D_FIRST]
+    CALL date_stamp
     CALL fs_flush
 open_start:
     LI r11, 0                 ; r11 = posicion, r13 = el sector donde cae
@@ -1926,6 +1934,7 @@ trunc_free:
     SW r11, [r9+F_POS]
     SW r13, [r9+F_SECTOR]
 trunc_flush:
+    CALL date_stamp
     PUSH r11
     CALL fs_flush
     POP r0
@@ -2141,8 +2150,17 @@ write_done:
     CMP r4, r5
     JLE write_same
     SW r4, [r10+D_SIZE]
+    CALL date_stamp
     CALL fs_flush
+    JMP write_out
 write_same:
+    CMPI r13, 0               ; si no crecio pero se escribio algo, lo unico que
+    JEQ write_out             ; cambia en el disco es la fecha: va ese sector solo
+    CALL date_stamp
+    CMPI r0, 0
+    JEQ write_out
+    CALL date_flush
+write_out:
     MOV r0, r13
     JMP sys_ret
 
@@ -2215,6 +2233,7 @@ unlink_go:
     LW r1, [r10+D_FIRST]
     CALL fs_free_chain
     MOV r1, r10
+    CALL date_clear
     LI r2, D_ENTRY
     CALL memzero
     CALL fs_flush
@@ -2342,6 +2361,7 @@ rmtree_del:
     LW r1, [r11+D_FIRST]
     CALL fs_free_chain
     MOV r1, r11
+    CALL date_clear
     LI r2, D_ENTRY
     CALL memzero
 rmtree_del_next:
@@ -2353,6 +2373,209 @@ rmtree_del_next:
     JLT rmtree_del
     CALL fs_flush
     JMP sys_ok
+
+; Fechas. Un disco de formato 3 guarda, despues del directorio, un sector con
+; una palabra por entrada: los segundos desde 1970 (hora local) de la ultima
+; vez que cambio, o 0 si no se sabe. En memoria ese sector queda en date_cache,
+; pegado a dir_cache, y fs_flush lo escribe junto con la tabla y el
+; directorio. En un disco anterior fs_dates es 0 y nada de esto hace algo.
+
+; date_slot: r10 = entrada de directorio -> r4 = donde esta su fecha, o 0 si
+; el disco no guarda fechas. Usa r4 y r5.
+date_slot:
+    LI r4, fs_dates
+    LW r4, [r4]
+    CMPI r4, 0
+    JEQ date_slot_ret
+    LI r4, dir_cache
+    SUB r4, r10, r4           ; 32 bytes por entrada, 4 por fecha
+    LI r5, 3
+    SHR r4, r4, r5
+    LI r5, date_cache
+    ADD r4, r4, r5
+date_slot_ret:
+    RET
+
+; date_stamp: r10 = entrada -> le anota la fecha de ahora (0 si la maquina no
+; tiene calendario). r0 = 1 si cambio. No escribe en el disco. Usa r0, r4 a r6.
+date_stamp:
+    LI r0, 0
+    CALL date_slot
+    CMPI r4, 0
+    JEQ date_stamp_ret
+    LI r5, DATE
+    LW r5, [r5]
+    CMPI r5, 0
+    JGE date_stamp_have
+    LI r5, 0
+date_stamp_have:
+    LW r6, [r4]
+    CMP r5, r6
+    JEQ date_stamp_ret
+    SW r5, [r4]
+    LI r0, 1
+date_stamp_ret:
+    RET
+
+; date_clear: r1 = entrada que se borra -> su fecha queda en 0. Conserva r1.
+; Usa r4 y r5.
+date_clear:
+    LI r4, fs_dates
+    LW r4, [r4]
+    CMPI r4, 0
+    JEQ date_clear_ret
+    LI r4, dir_cache
+    SUB r4, r1, r4
+    LI r5, 3
+    SHR r4, r4, r5
+    LI r5, date_cache
+    ADD r4, r4, r5
+    LI r5, 0
+    SW r5, [r4]
+date_clear_ret:
+    RET
+
+; date_flush: escribe solo el sector de fechas (el ultimo antes de los datos).
+date_flush:
+    LI r1, fs_data
+    LW r1, [r1]
+    ADDI r1, r1, -1
+    LI r2, date_cache
+    JMP disk_write
+
+; now: devuelve la fecha y la hora de la maquina, o 0 si no tiene calendario
+sys_now:
+    LI r0, DATE
+    LW r0, [r0]
+    CMPI r0, 0
+    JGE sys_ret
+    JMP sys_ok
+
+; fdate: r1 = ruta -> la fecha de ese archivo o carpeta, 0 si no tiene, -1 si
+; no existe
+sys_fdate:
+    CALL path_leaf
+    CMPI r0, 0
+    JNE sys_err
+    LI r1, namebuf
+    CALL fs_lookup
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r10, r0
+    CALL date_slot
+    CMPI r4, 0
+    JEQ sys_ok
+    LW r0, [r4]
+    CMPI r0, 0
+    JGE sys_ret
+    JMP sys_ok                ; una fecha negativa es un disco danado: sin fecha
+
+; datestr: r1 = fecha (mayor que 0), r2 = bufer de 17 bytes -> deja
+; "AAAA-MM-DD HH:MM" y un 0. Los dias se pasan a ano, mes y dia contando
+; desde el 1 de marzo del ano 0: asi el dia que sobra en los bisiestos queda
+; al final y no hay que tratarlo aparte.
+sys_datestr:
+    MOV r9, r1
+    CMPI r9, 0
+    JLE sys_err
+    LI r3, 17
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r10, r0               ; r10 = donde va el texto
+    LI r4, 86400
+    DIV r11, r9, r4           ; r11 = dias desde 1970
+    MOD r12, r9, r4           ; r12 = segundos de ese dia
+    LI r4, 719468
+    ADD r11, r11, r4          ; dias desde el 1 de marzo del ano 0
+    LI r4, 146097             ; dias de 400 anos
+    DIV r13, r11, r4
+    MOD r11, r11, r4          ; r11 = dia dentro de esos 400 anos
+    LI r4, 1460
+    DIV r5, r11, r4
+    SUB r6, r11, r5
+    LI r4, 36524
+    DIV r5, r11, r4
+    ADD r6, r6, r5
+    LI r4, 146096
+    DIV r5, r11, r4
+    SUB r6, r6, r5
+    LI r4, 365
+    DIV r6, r6, r4            ; r6 = ano dentro de los 400
+    LI r4, 400
+    MUL r13, r13, r4
+    ADD r13, r13, r6          ; r13 = ano (que empieza en marzo)
+    LI r4, 365
+    MUL r5, r6, r4
+    LI r4, 4
+    DIV r7, r6, r4
+    ADD r5, r5, r7
+    LI r4, 100
+    DIV r7, r6, r4
+    SUB r5, r5, r7
+    SUB r11, r11, r5          ; r11 = dia del ano, desde el 1 de marzo
+    LI r4, 5
+    MUL r5, r11, r4
+    ADDI r5, r5, 2
+    LI r4, 153
+    DIV r5, r5, r4            ; r5 = mes, con marzo = 0
+    MUL r6, r5, r4
+    ADDI r6, r6, 2
+    LI r4, 5
+    DIV r6, r6, r4
+    SUB r11, r11, r6
+    ADDI r11, r11, 1          ; r11 = dia del mes
+    CMPI r5, 10
+    JLT datestr_month
+    ADDI r5, r5, -12
+    ADDI r13, r13, 1          ; enero y febrero son del ano siguiente
+datestr_month:
+    ADDI r5, r5, 3            ; r5 = mes de 1 a 12
+    LI r4, 100
+    DIV r1, r13, r4
+    CALL datestr_two
+    LI r4, 100
+    MOD r1, r13, r4
+    CALL datestr_two
+    LI r2, '-'
+    SB r2, [r10]
+    ADDI r10, r10, 1
+    MOV r1, r5
+    CALL datestr_two
+    LI r2, '-'
+    SB r2, [r10]
+    ADDI r10, r10, 1
+    MOV r1, r11
+    CALL datestr_two
+    LI r2, ' '
+    SB r2, [r10]
+    ADDI r10, r10, 1
+    LI r4, 3600
+    DIV r1, r12, r4
+    MOD r12, r12, r4
+    CALL datestr_two
+    LI r2, ':'
+    SB r2, [r10]
+    ADDI r10, r10, 1
+    LI r4, 60
+    DIV r1, r12, r4
+    CALL datestr_two
+    LI r2, 0
+    SB r2, [r10]
+    JMP sys_ok
+
+; datestr_two: r1 = de 0 a 99 -> sus dos cifras en [r10], y avanza r10.
+; Usa r2 y r3.
+datestr_two:
+    LI r3, 10
+    DIV r2, r1, r3
+    ADDI r2, r2, 48
+    SB r2, [r10]
+    MOD r2, r1, r3
+    ADDI r2, r2, 48
+    SB r2, [r10+1]
+    ADDI r10, r10, 2
+    RET
 
 ; rename: r1 = nombre actual, r2 = nombre nuevo. Si ya existe un archivo con
 ; el nombre nuevo, lo reemplaza. El cambio entero va al disco en una sola
@@ -2415,6 +2638,7 @@ rename_file:
     LW r1, [r11+D_FIRST]
     CALL fs_free_chain
     MOV r1, r11
+    CALL date_clear
     LI r2, D_ENTRY
     CALL memzero
 rename_set:
@@ -2523,6 +2747,7 @@ mkdir_new:
     LI r3, lk_parent
     LW r3, [r3]
     SB r3, [r10+D_PARENT]
+    CALL date_stamp
     CALL fs_flush
     JMP sys_ok
 
@@ -4038,18 +4263,25 @@ fs_mount:
     CMP r3, r4
     JNE fs_mount_bad
     LW r3, [r2+4]             ; la version dice cuanto ocupa el directorio
-    LI r5, 4
+    LI r5, 4                  ; y si despues viene el sector de fechas (r7)
+    LI r7, 0
     CMPI r3, 1
     JEQ fs_mount_ver
     LI r5, DIR_MAX
+    CMPI r3, 2
+    JEQ fs_mount_ver
+    LI r7, 1
     CMPI r3, FS_VERSION
     JNE fs_mount_bad
 fs_mount_ver:
+    LI r4, fs_dates
+    SW r7, [r4]
     LI r6, SEC_ENTRIES
     MUL r6, r5, r6
     LI r4, fs_entries
     SW r6, [r4]
-    ADDI r5, r5, FAT_SECTORS  ; tabla y directorio, que van juntos
+    ADDI r5, r5, FAT_SECTORS  ; tabla, directorio y fechas, que van juntos
+    ADD r5, r5, r7
     LI r4, fs_meta
     SW r5, [r4]
     ADDI r5, r5, FAT_START    ; primer sector de datos
@@ -4854,8 +5086,9 @@ free_head:  .word 0
 ticks:      .word 0
 fs_total:   .word 0
 fs_entries: .word 0           ; entradas del directorio de este disco
-fs_meta:    .word 0           ; sectores de tabla mas directorio
+fs_meta:    .word 0           ; sectores de tabla, directorio y fechas
 fs_data:    .word 0           ; primer sector de datos
+fs_dates:   .word 0           ; 1 si el disco guarda fechas (formato 3)
 
 name_idle:  .asciz "idle"
 name_sh:    .asciz "sh"
@@ -4915,4 +5148,5 @@ kstack_top:
 secbuf:     .space SECTOR
 fat_cache:  .space FAT_SECTORS*SECTOR     ; el directorio va pegado a la tabla,
 dir_cache:  .space DIR_MAX*SECTOR         ; igual que en el disco
+date_cache: .space SECTOR                 ; y las fechas pegadas al directorio (formato 3)
 kernel_end:

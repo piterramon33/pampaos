@@ -1084,6 +1084,7 @@ s_help:
     .ascii "  mkdir CARPETA      crea una carpeta\n"
     .ascii "  mv ORIGEN DESTINO  cambia el nombre, o muda un archivo a una carpeta\n"
     .ascii "  proteger ARCHIVO   lo deja de solo lectura (proteger -n le saca la marca)\n"
+    .ascii "  fecha [ARCHIVO]    la fecha y la hora, o cuando cambio ese archivo\n"
     .ascii "Donde va un archivo puede ir una ruta: cat docs/nota, cp nota /docs/copia\n"
     .ascii "  df                 espacio libre en el disco\n"
     .ascii "  hola, contar, primos, crash, bucle\n"

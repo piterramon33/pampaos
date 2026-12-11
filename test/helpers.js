@@ -6,17 +6,25 @@ import { CPU } from '../src/cpu.js';
 const root = new URL('..', import.meta.url);
 export const read = (path) => readFile(fileURLToPath(new URL(path, root)), 'utf8');
 
+// Las pruebas corren sin reloj de fecha, para que den siempre lo mismo. Con
+// PAMPA_DATE=segundos toda la suite corre con el reloj puesto (como en la
+// página): ahí fallan las que fijan renglones de ls, y nada más debería.
+const DATE = Number(process.env.PAMPA_DATE) || 0;
+
 // Arranca una máquina completa y da utilidades para manejarla desde una prueba.
 // options.extra agrega programas; options.disk reutiliza un disco ya usado
 // (como al reiniciar la máquina) en vez de crear uno nuevo.
 // options.prepare(disco) permite dejar archivos en el disco antes de arrancar
 // (después no: el kernel trabaja con su copia de la tabla y del directorio).
-export async function boot({ disk, prepare, ...options } = {}) {
+// options.date es la fecha de la máquina (segundos desde 1970); sin ella no
+// tiene calendario. Se cambia en cualquier momento con m.date = ...
+export async function boot({ disk, prepare, date = DATE, ...options } = {}) {
   const system = await buildSystem(read, options);
   const m = { out: '', system };
   m.disk = disk ? installPrograms(disk, system.programs) : makeDisk(system.programs);
   if (prepare) prepare(m.disk);
-  m.cpu = new CPU({ onConsole: (c) => { m.out += String.fromCharCode(c); } });
+  m.date = date;
+  m.cpu = new CPU({ onConsole: (c) => { m.out += String.fromCharCode(c); }, date: () => m.date });
   m.cpu.attachDisk(m.disk);
   m.cpu.loadImage(system.image);
   drive(m);
@@ -28,7 +36,7 @@ export async function boot({ disk, prepare, ...options } = {}) {
 // dice que arranca cada uno: 'pampaos' (lo comun) o una imagen propia, para
 // probar con invitados hechos a mano. Lo demas es como en boot().
 // m.disks son los discos de los invitados y m.swap() pasa a ver el otro.
-export async function bootHyper({ guests = ['pampaos', 'pampaos'], prepare, ...options } = {}) {
+export async function bootHyper({ guests = ['pampaos', 'pampaos'], prepare, date = DATE, ...options } = {}) {
   const system = await buildSystem(read, options);
   const hyper = await buildHypervisor(read);
   const m = { out: '', system, hyper };
@@ -36,7 +44,8 @@ export async function bootHyper({ guests = ['pampaos', 'pampaos'], prepare, ...o
   m.disks = guests.map((_, g) => all.subarray(g * HYPER.GUEST_DISK, (g + 1) * HYPER.GUEST_DISK));
   m.disk = m.disks[0];
   if (prepare) prepare(m.disks);
-  m.cpu = new CPU({ memSize: HYPER.MEM, onConsole: (c) => { m.out += String.fromCharCode(c); } });
+  m.date = date;
+  m.cpu = new CPU({ memSize: HYPER.MEM, onConsole: (c) => { m.out += String.fromCharCode(c); }, date: () => m.date });
   m.cpu.attachDisk(all);
   loadHypervisor(m.cpu, hyper.image, guests.map((g) => (g === 'pampaos' ? system.image : g)));
   drive(m);

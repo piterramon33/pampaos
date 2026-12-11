@@ -17,7 +17,7 @@ export const PROGRAMS = [
 ];
 
 // Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
-export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador', 'resumen', 'cifra', 'cadena', 'tero', 'guardar', 'parche', 'cola', 'cortar'];
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador', 'resumen', 'cifra', 'cadena', 'tero', 'guardar', 'parche', 'cola', 'cortar', 'fecha'];
 
 // Partes en Pampa que comparten varios programas (os/lib/NOMBRE.pampa). Un
 // programa las trae con un renglon "#usar NOMBRE".
@@ -227,6 +227,8 @@ export function installPrograms(disk, programs) {
 // `backup` va el disco tal como estaba, para guardarlo aparte. Los programas
 // del sistema se reinstalan siempre sobre una copia: si no entran,
 // `updated` es false y el disco queda como estaba. El guardado no se toca.
+// `backupKey` es el nombre con el que va esa copia: uno por formato de
+// origen, así la de un disco de 64 entradas y la de uno sin fechas no se pisan.
 export function openStored(stored, programs, convert = true) {
   const tries = [];
   if (convert && pfs.layout(stored).version !== pfs.PFS.VERSION) {
@@ -237,10 +239,16 @@ export function openStored(stored, programs, convert = true) {
   tries.push({ base: stored, backup: null });
   for (const { base, backup } of tries) {
     try {
-      return { disk: installPrograms(base.slice(), programs), backup, updated: true };
+      const disk = installPrograms(base.slice(), programs);
+      return { disk, backup, backupKey: backup ? backupKeyOf(backup) : null, updated: true };
     } catch { /* lleno o dañado: se prueba lo que sigue */ }
   }
-  return { disk: stored, backup: null, updated: false };
+  return { disk: stored, backup: null, backupKey: null, updated: false };
+}
+
+// Con qué nombre se guarda aparte un disco de un formato anterior.
+export function backupKeyOf(disk) {
+  return pfs.layout(disk).version === 1 ? 'antes-de-128' : 'antes-de-fechas';
 }
 
 // Crea un disco nuevo con los programas del sistema.

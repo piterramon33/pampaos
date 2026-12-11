@@ -47,7 +47,7 @@ size:
     JNE bytes
     LI r1, s_dir
     CALL u_puts
-    JMP skip
+    JMP when
 bytes:
     LI r2, entry
     LW r1, [r2+20]
@@ -63,6 +63,23 @@ bytes:
     LI r1, s_lock
     CALL u_puts
 plain:
+when:
+    LI r1, entry              ; la fecha, si el disco la guarda y la tiene
+    LI r0, SYS_FDATE
+    SYSCALL
+    CMPI r0, 0
+    JLE eol
+    MOV r1, r0
+    LI r2, stamp
+    LI r0, SYS_DATESTR
+    SYSCALL
+    CMPI r0, 0
+    JNE eol
+    LI r1, s_sep
+    CALL u_puts
+    LI r1, stamp
+    CALL u_puts
+eol:
     LI r1, 10
     CALL u_putc
 skip:
@@ -76,7 +93,9 @@ done:
 
 s_bytes:   .asciz " bytes"
 s_lock:    .asciz ", solo lectura"
-s_dir:     .asciz "carpeta\n"
+s_dir:     .asciz "carpeta"
+s_sep:     .asciz ", "
 s_missing: .asciz "no existe esa carpeta\n"
     .align 4
 entry:   .space 24
+stamp:   .space 20

@@ -257,7 +257,7 @@ test('un disco del formato anterior acepta la marca y la conserva al convertirse
   assert.match(m.run('rm nota'), /no se pudo borrar/);
   m.settle();
   const up = pfs.upgrade(m.disk);
-  assert.equal(pfs.layout(up).version, 2);
+  assert.equal(pfs.layout(up).version, 3);
   assert.equal(pfs.isLocked(up, 'nota'), true);
   assert.equal(pfs.isLocked(up, 'otro'), false);
   const again = await machine({ disk: up });

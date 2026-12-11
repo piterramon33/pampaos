@@ -19,8 +19,11 @@ class Fault {
 export class CPU {
   // clock() da los milisegundos desde el arranque. Sin él, el tiempo sale de
   // los ciclos ejecutados: igual en cada corrida, como hace falta en las pruebas.
-  constructor({ memSize = 4 << 20, onConsole = () => {}, clock = null } = {}) {
+  // date() da la fecha: segundos desde 1970 en hora local. Sin él la máquina
+  // no tiene calendario (0), y los archivos quedan sin fecha.
+  constructor({ memSize = 4 << 20, onConsole = () => {}, clock = null, date = null } = {}) {
     this.clock = clock ?? (() => Math.floor(this.cycles / CYCLES_PER_MS));
+    this.date = date ?? (() => 0);
     this.memSize = memSize;
     this.buffer = new ArrayBuffer(memSize);
     this.m8 = new Uint8Array(this.buffer);
@@ -229,6 +232,7 @@ export class CPU {
       case MMIO.KBD_PEEK: return this.keys.length ? this.keys[0] : -1;
       case MMIO.TIMER: return this.timerPeriod;
       case MMIO.CLOCK: return this.clock() | 0;
+      case MMIO.DATE: return this.date() | 0;
       case MMIO.DISK_STATUS: return this.diskStatus;
       case MMIO.DISK_SIZE: return this.disk ? Math.floor(this.disk.length / SECTOR_SIZE) : 0;
       case MMIO.VIDEO_MODE: return this.videoMode;

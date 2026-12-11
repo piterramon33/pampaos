@@ -42,7 +42,11 @@ function render() {
 
 // La maquina 1 lleva el reloj de verdad: un juego anda a la misma velocidad
 // en cualquier computadora.
-const cpu = new CPU({ onConsole: putChar, clock: () => Math.floor(performance.now()) });
+// La fecha que ven las máquinas: segundos desde 1970 en la hora de este
+// navegador (el sistema no sabe de husos horarios).
+const wallDate = () => Math.floor(Date.now() / 1000) - new Date().getTimezoneOffset() * 60;
+
+const cpu = new CPU({ onConsole: putChar, clock: () => Math.floor(performance.now()), date: wallDate });
 let system = null;
 let readSource = null; // lee un fuente del sistema (para las partes de #usar)
 let paused = false;
@@ -62,6 +66,7 @@ const ORDERS2 = ['bg servidor', 'cadena agregar Primer bloque de la maquina 2', 
 let order2 = 0;
 
 const cpu2 = new CPU({
+  date: wallDate,
   onConsole: (code) => {
     if (code !== 10 && code < 32) return;
     text2 += String.fromCharCode(code);
@@ -120,6 +125,7 @@ async function hyperOn() {
     const machine = new CPU({
       memSize: HYPER.MEM,
       clock: () => Math.floor(performance.now()),
+      date: wallDate,
       onConsole: (code) => {
         if (code === 8) {
           if (text3.length && text3[text3.length - 1] !== '\n') text3 = text3.slice(0, -1);
@@ -264,8 +270,8 @@ async function loadDisk() {
     notify('Este navegador no deja guardar el disco: los archivos se pierden al cerrar la página.');
   }
   if (stored instanceof Uint8Array && pfs.isValid(stored)) {
-    // Los programas del sistema se reinstalan en cada arranque, y un disco del
-    // formato anterior (64 entradas) se pasa al nuevo. Antes de usar el
+    // Los programas del sistema se reinstalan en cada arranque, y un disco de
+    // un formato anterior (64 entradas, o sin fechas) se pasa al nuevo. Antes de usar el
     // convertido se guarda aparte el disco como estaba; si eso no se puede,
     // se sigue con el formato anterior, que el kernel también entiende.
     // La copia se guarda una sola vez: si una página vieja que quedó en la
@@ -274,8 +280,9 @@ async function loadDisk() {
     let opened = openStored(stored, system.programs);
     if (opened.backup) {
       try {
-        const had = await dbRequest('readonly', (store) => store.getKey('antes-de-128'));
-        if (had === undefined) await dbRequest('readwrite', (store) => store.put(opened.backup, 'antes-de-128'));
+        const key = opened.backupKey;
+        const had = await dbRequest('readonly', (store) => store.getKey(key));
+        if (had === undefined) await dbRequest('readwrite', (store) => store.put(opened.backup, key));
       } catch {
         opened = openStored(stored, system.programs, false);
       }
@@ -754,8 +761,9 @@ $('btn-compile').addEventListener('click', async () => {
   const file = sourceFile(name, source);
   const copy = disk.slice();
   try {
-    pfs.write(copy, name, bytes);
-    if (file) pfs.write(copy, file, Uint8Array.from(source, (c) => c.charCodeAt(0)));
+    const date = wallDate();
+    pfs.write(copy, name, bytes, { date });
+    if (file) pfs.write(copy, file, Uint8Array.from(source, (c) => c.charCodeAt(0)), { date });
   } catch (e) {
     codeStatus(/solo lectura/.test(e.message) ? `No se pudo guardar: ${e.message}.` : `No se pudo guardar: ${e.message}. Borrá archivos con rm o usá "Formatear disco".`, true);
     return;
@@ -783,7 +791,7 @@ const ROADMAP = [
   ['done', 'Asignador de memoria'],
   ['partial', 'Shell (comandos, tuberías, redirección, variables y guiones; sin historial, condiciones ni bucles)'],
   ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco, pantalla, ratón)'],
-  ['partial', 'Sistema de archivos (con carpetas, agregar al final, escribir en el medio, achicar y solo lectura; sin usuarios ni fechas)'],
+  ['partial', 'Sistema de archivos (con carpetas, agregar al final, escribir en el medio, achicar, solo lectura y fechas; sin usuarios ni enlaces)'],
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],
   ['partial', 'Gestor de ventanas (mover, traer al frente, cerrar; sin cambiar de tamaño)'],
   ['partial', 'Kit de interfaz gráfica (botones, texto y eventos de clic)'],

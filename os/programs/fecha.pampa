@@ -1,0 +1,33 @@
+// fecha [ARCHIVO]: sin nada, muestra la fecha y la hora de la maquina; con un
+// archivo o una carpeta, cuando cambio por ultima vez. Muestra fecha(),
+// fecha_de() y fecha_texto().
+//   fecha
+//   escribir nota hola
+//   fecha nota
+
+func principal(args) {
+  var texto[5];         // 5 numeros = 20 bytes: "AAAA-MM-DD HH:MM" y el 0
+  var f;
+  si (byte(args, 0) == 0) {
+    f = fecha();
+    si (f <= 0) {
+      escribir("esta maquina no tiene reloj de fecha\n");
+      devolver;
+    }
+  } sino {
+    f = fecha_de(args);
+    si (f < 0) {
+      escribir("fecha: no existe\n");
+      devolver;
+    }
+    si (f == 0) {
+      escribir("fecha: no tiene fecha guardada\n");
+      devolver;
+    }
+  }
+  si (fecha_texto(f, texto) < 0) {
+    devolver;
+  }
+  escribir(texto);
+  escribir("\n");
+}
