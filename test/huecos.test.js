@@ -540,3 +540,38 @@ test('un enlace de hueco dañado no cuelga nada ni suelta sectores de otro archi
     assert.throws(() => pfs.read(d, 'f'), /cadena de sectores rota/, String(bad));
   }
 });
+
+test('cola en un archivo con huecos: no muestra los ceros y no los recorre de a uno', async () => {
+  const m = await machine({ date: 0 });
+  m.run('escribir h uno');
+  m.run('hola >> h');
+  assert.equal(m.run('parche h 100000 lejos'), '');
+  assert.equal(m.run('hola >> h'), '');
+  assert.equal(m.run('parche h 100300 MEDIO'), ''); // adentro de un tramo que no es todo ceros
+  assert.equal(m.run('parche h 150000 fin'), '');
+  const data = m.bytes('h');
+  assert.equal(data.length, 150003);
+  // El último renglón son los ceros del hueco y "fin"; el anterior, los
+  // ceros de antes, "lejos" y el saludo.
+  const before = m.cpu.instructions;
+  assert.equal(m.run('cola h 1'), 'MEDIOfin');
+  const spent = m.cpu.instructions - before;
+  assert.ok(spent < 12_000_000, `cola recorrió el hueco en ${spent} instrucciones`);
+  assert.equal(m.run('cola h 2'), `lejos${HOLA}MEDIOfin`);
+  assert.equal(m.run('cola h 3'), `${HOLA}lejos${HOLA}MEDIOfin`);
+  assert.equal(m.run('cola h 9'), `uno\n${HOLA}lejos${HOLA}MEDIOfin`);
+  assert.equal(m.run('cola h 1 | wc'), '0 lineas, 1 palabras, 8 bytes\n');
+  assert.equal(m.run('cola h 2 > texto'), '');
+  assert.equal(text(m.bytes('texto')), `lejos${HOLA}MEDIOfin`);
+  // Un archivo que es todo hueco menos el final, y uno que termina en hueco.
+  m.run('hola > z');
+  m.run('cortar z 0');
+  m.run('parche z 70000 x');
+  assert.equal(m.run('cola z'), 'x');
+  m.run('cortar z 30000');
+  assert.equal(m.run('cola z 5'), '');
+  // Un cero suelto en medio de un texto tampoco se muestra.
+  m.run('escribir s abc');
+  m.run('parche s 5 def');
+  assert.equal(m.run('cola s'), 'abc\ndef');
+});

@@ -1,6 +1,20 @@
 // cola ARCHIVO [N]: muestra los ultimos N renglones de un archivo (10 si no
 // se dice). No lo lee entero: va al final con mover() y camina para atras de
 // a 256 bytes hasta contar los renglones que hacen falta.
+// Es para texto: los bytes en cero (los de un hueco, por ejemplo) no los
+// muestra, y un tramo que es todo ceros lo pasa de largo sin mirarlo byte
+// por byte.
+
+// 1 si los 256 bytes del bufer estan en cero (mirados de a 4).
+func vacio(buf, n) {
+  var k = 0;
+  si (n != 256) { devolver 0; }
+  mientras (k < 64) {
+    si (buf[k] != 0) { devolver 0; }
+    k = k + 1;
+  }
+  devolver 1;
+}
 
 func principal(args) {
   var nombre[16];       // 16 numeros = 64 bytes
@@ -49,6 +63,7 @@ func principal(args) {
     pos = pos - n;
     si (mover(fd, pos) < 0 || leer(fd, buf, n) != n) { total = -1; romper; }
     j = n - 1;
+    si (vacio(buf, n)) { j = -1; }
     mientras (j >= 0 && desde < 0) {
       // El salto de renglon del final cierra el ultimo renglon: no cuenta.
       si (byte(buf, j) == 10 && pos + j != total - 1) {
@@ -66,7 +81,11 @@ func principal(args) {
     n = leer(fd, buf, 256);
     si (n <= 0) { total = -1; romper; }
     j = 0;
-    mientras (j < n) { escribir_car(byte(buf, j)); j = j + 1; }
+    si (vacio(buf, n)) { j = n; }
+    mientras (j < n) {
+      si (byte(buf, j) != 0) { escribir_car(byte(buf, j)); }
+      j = j + 1;
+    }
     desde = desde + n;
   }
   cerrar(fd);
