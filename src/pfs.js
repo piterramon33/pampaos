@@ -263,20 +263,36 @@ export function mkdir(disk, path, { date = 0 } = {}) {
   return true;
 }
 
-// Sectores de un archivo, en orden. Falla si la cadena está rota.
+// Sectores de un archivo, en orden; un 0 es un sector de hueco, que no está
+// en el disco y vale ceros. Un enlace (el primer sector de la entrada, o lo
+// que la tabla dice que sigue) lleva abajo, en 16 bits, el sector que sigue
+// y arriba cuántos sectores de hueco hay antes de él; con 0 abajo, el archivo
+// termina en ese hueco. Falla si la cadena está rota.
 function chain(disk, first, size) {
   const v = view(disk);
   const total = disk.length / SECTOR_SIZE;
   const need = Math.ceil(size / SECTOR_SIZE);
   const out = [];
   const { dataStart } = layout(disk);
-  let s = first;
+  let link = first;
   while (out.length < need) {
+    if (link <= 0) throw new Error('cadena de sectores rota');
+    for (let hole = link >>> 16; hole > 0 && out.length < need; hole--) out.push(0);
+    if (out.length >= need) break;
+    const s = link & 0xffff;
     if (s < dataStart || s >= total) throw new Error('cadena de sectores rota');
     out.push(s);
-    s = v.getInt32(FAT_AT + 4 * s, true);
+    link = v.getInt32(FAT_AT + 4 * s, true);
   }
   return out;
+}
+
+// Cuántos sectores del disco ocupa un archivo (menos que su tamaño, si tiene
+// huecos), o null si no existe o es una carpeta.
+export function sectorsOf(disk, path) {
+  const e = findFile(disk, path);
+  if (!e || e.dir) return null;
+  return chain(disk, e.first, e.size).filter((s) => s !== 0).length;
 }
 
 export function read(disk, name) {
@@ -288,6 +304,7 @@ export function read(disk, name) {
 function content(disk, e) {
   const out = new Uint8Array(e.size);
   chain(disk, e.first, e.size).forEach((s, i) => {
+    if (s === 0) return; // un hueco: ceros
     const n = Math.min(SECTOR_SIZE, e.size - i * SECTOR_SIZE);
     out.set(disk.subarray(s * SECTOR_SIZE, s * SECTOR_SIZE + n), i * SECTOR_SIZE);
   });
@@ -331,7 +348,7 @@ export function remove(disk, name, { force = false } = {}) {
     stamp(disk, heir.at, e.date);
     for (const x of rest) v.setInt32(x.at + 20, heir.id, true);
   } else if (!e.dir && !e.link) {
-    for (const s of chain(disk, e.first, e.size)) v.setInt32(FAT_AT + 4 * s, 0, true);
+    for (const s of chain(disk, e.first, e.size)) if (s !== 0) v.setInt32(FAT_AT + 4 * s, 0, true);
   }
   disk.fill(0, e.at, e.at + PFS.ENTRY_SIZE);
   stamp(disk, e.at, 0);
@@ -373,13 +390,16 @@ export function upgrade(disk) {
     if (to === undefined) throw new Error('no hay lugar en el disco para agrandar el directorio');
     let owners = 0;
     for (const e of before) {
-      if (e.dir || e.link || e.size === 0 || v.getInt32(e.at + 24, true) !== s) continue;
-      v.setInt32(e.at + 24, to, true);
+      // Un enlace nombra al sector en sus 16 bits de abajo; lo de arriba (el
+      // hueco que hay antes) se conserva.
+      const first = v.getInt32(e.at + 24, true);
+      if (e.dir || e.link || e.size === 0 || first <= 0 || (first & 0xffff) !== s) continue;
+      v.setInt32(e.at + 24, first - s + to, true);
       owners++;
     }
     for (let p = old.dataStart; p < total; p++) {
-      if (fat(p) !== s) continue;
-      setFat(p, to);
+      if (fat(p) <= 0 || (fat(p) & 0xffff) !== s) continue;
+      setFat(p, fat(p) - s + to);
       owners++;
     }
     if (owners !== 1) throw new Error('hay un sector ocupado que no es de un solo archivo');

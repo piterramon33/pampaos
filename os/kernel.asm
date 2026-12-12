@@ -1796,6 +1796,8 @@ open_append:                  ; lo que hay queda: se escribe desde el final
     CALL file_walk
     CMPI r0, 0
     JEQ sys_err
+    CMPI r0, 3                ; la cadena no llega hasta el tamano: un disco danado
+    JEQ sys_err
     JMP open_fill
 open_create:
     LI r10, dir_cache
@@ -1850,9 +1852,11 @@ open_mode:
     DIV r0, r0, r1
     JMP sys_ret
 
-; seek: r1 = descriptor, r2 = posicion (de 0 al tamano), o -1 para ir al
-; final -> la posicion donde quedo. No vale para un archivo abierto para
-; escribir en orden (modos 1 y 2), ni se puede pasar del final.
+; seek: r1 = descriptor, r2 = posicion, o -1 para ir al final -> la posicion
+; donde quedo. Leyendo (modo 0) va de 0 al tamano. Cambiando (modo 3) puede
+; pasar del final, hasta el tamano del disco: el archivo no crece por eso,
+; pero lo que se escriba ahi deja un hueco antes, que no ocupa sectores y se
+; lee como ceros. No vale para escribir en orden (modos 1 y 2).
 sys_seek:
     MOV r12, r2
     CALL fd_slot
@@ -1872,10 +1876,25 @@ seek_at:
     CMPI r11, 0
     JLT sys_err
     CMP r11, r5
+    JLE seek_walk
+    CMPI r4, 2                ; mas alla del final, solo cambiando
+    JNE sys_err
+    LI r6, fs_total
+    LW r6, [r6]
+    LI r7, 9
+    SHL r6, r6, r7
+    CMP r11, r6
     JGT sys_err
+seek_walk:
     CALL file_walk
     CMPI r0, 0
     JEQ sys_err
+    CMPI r0, 3                ; la cadena se termina antes: esta bien solo si
+    JNE seek_set              ; la posicion pasa del final
+    LW r5, [r10+D_SIZE]
+    CMP r11, r5
+    JLE sys_err
+seek_set:
     SW r11, [r9+F_POS]
     SW r13, [r9+F_SECTOR]
     MOV r0, r11
@@ -1901,30 +1920,40 @@ sys_trunc:
     JLT sys_err
     CMP r11, r5
     JGT sys_err
-    CALL file_walk            ; r13 = el ultimo sector que queda (0 si ninguno)
-    CMPI r0, 0
-    JEQ sys_err
     CMPI r11, 0
     JNE trunc_keep
     LW r1, [r10+D_FIRST]
     LI r3, 0
     SW r3, [r10+D_FIRST]
+    LI r13, 0
     JMP trunc_free
 trunc_keep:
-    LW r1, [r10+D_FIRST]      ; si la cadena da vueltas (un disco danado), soltar
-    LI r5, fs_total           ; "lo que sigue" soltaria tambien lo que queda
-    LW r5, [r5]
-trunc_sane:
-    CALL sector_ok
-    CMPI r0, 0
+    MOV r1, r10               ; si la cadena da vueltas o termina mal (un disco
+    LI r2, 0x100000           ; danado), soltar "lo que sigue" soltaria tambien
+    CALL file_map             ; lo que queda: se la recorre entera antes
+    CMPI r0, 3
+    JNE sys_err
+    MOV r1, r10               ; donde cae el ultimo byte que queda
+    ADDI r2, r11, -1
+    LI r5, 9
+    SHR r2, r2, r5
+    CALL file_map
+    CMPI r0, 1
     JEQ trunc_cut
-    CMPI r5, 0
-    JEQ sys_err
-    ADDI r5, r5, -1
-    CALL fat_get
-    MOV r1, r0
-    JMP trunc_sane
+    CMPI r0, 2
+    JNE sys_err
+    LW r5, [r1]               ; cae en un hueco: el hueco se acorta y pasa a
+    LI r6, 0xFFFF             ; ser el final, y lo que seguia se suelta
+    AND r5, r5, r6
+    ADDI r6, r2, 1
+    LI r7, 16
+    SHL r6, r6, r7
+    SW r6, [r1]
+    MOV r1, r5
+    LI r13, 0
+    JMP trunc_free
 trunc_cut:
+    MOV r13, r1               ; r13 = el ultimo sector que queda
     ADD r5, r13, r13
     ADD r5, r5, r5
     LI r6, fat_cache
@@ -1947,39 +1976,141 @@ trunc_flush:
     POP r0
     JMP sys_ret
 
-; file_walk: r10 = entrada de directorio, r11 = posicion -> r0 = 1 y r13 = el
-; sector donde cae el byte anterior a esa posicion (lo que guarda F_SECTOR;
-; 0 si la posicion es 0), o r0 = 0 si la cadena se corta antes: un disco
-; danado. Usa r0 a r2, r5 y r6.
-file_walk:
-    LI r13, 0
-    CMPI r11, 0
-    JEQ file_walk_ok
-    ADDI r6, r11, -1          ; r6 = sectores que hay que avanzar
-    LI r5, SECTOR
-    DIV r6, r6, r5
-    LI r5, fs_total           ; mas que los que tiene el disco no puede ser
-    LW r5, [r5]
-    CMP r6, r5
-    JGE file_walk_bad
-    LW r13, [r10+D_FIRST]
-file_walk_loop:
-    MOV r1, r13
+; Cadenas y huecos. Los sectores de un archivo forman una cadena: D_FIRST
+; dice el primero y la tabla, para cada sector, el que sigue (-1 en el
+; ultimo). Un enlace lleva en los 16 bits de abajo el sector que sigue y,
+; arriba, cuantos sectores vacios (un hueco) hay antes de llegar a el: 0 lo
+; comun. Un hueco no ocupa lugar en el disco y se lee como ceros. Si abajo
+; hay un 0, el archivo termina en ese hueco. Los huecos aparecen al escribir
+; mas alla del final (SYS_SEEK) y se van llenando al escribir en ellos.
+
+; file_map: r1 = entrada de directorio, r2 = numero de sector dentro del
+; archivo (0 el primero) -> r0 dice que hay ahi:
+;   1  un sector: r1 = cual
+;   2  un hueco: r1 = direccion del enlace que lo tiene, r2 = cuantos
+;      sectores del hueco quedan antes de este
+;   3  nada, la cadena termina antes: r1 = direccion del enlace donde
+;      termina, r2 = cuantos sectores vacios habria entre ese final y este
+;   0  la cadena esta rota o da vueltas: un disco danado
+; Usa r0 a r7.
+file_map:
+    ADDI r3, r1, D_FIRST      ; r3 = direccion del enlace que se esta mirando
+    MOV r4, r2                ; r4 = sectores que faltan para llegar
+    LI r7, fs_total           ; mas pasos que sectores tiene el disco, no
+    LW r7, [r7]
+    LW r5, [r3]
+    CMPI r5, 0                ; un archivo sin sectores
+    JEQ fm_end
+fm_link:
+    CMPI r5, -1
+    JEQ fm_end
+    CMPI r5, 0
+    JLE fm_bad
+    LI r6, 16
+    SHR r6, r5, r6            ; r6 = sectores de hueco antes del que sigue
+    LI r0, 0xFFFF
+    AND r5, r5, r0            ; r5 = el sector que sigue (0: termina en hueco)
+    CMP r4, r6
+    JLT fm_hole
+    CMPI r5, 0
+    JEQ fm_end
+    SUB r4, r4, r6
+    MOV r1, r5
     CALL sector_ok
     CMPI r0, 0
-    JEQ file_walk_bad
-    CMPI r6, 0
-    JEQ file_walk_ok
-    MOV r1, r13
-    CALL fat_get
-    MOV r13, r0
-    ADDI r6, r6, -1
-    JMP file_walk_loop
-file_walk_ok:
+    JEQ fm_bad
+    CMPI r4, 0
+    JEQ fm_data
+    ADDI r4, r4, -1
+    ADDI r7, r7, -1
+    CMPI r7, 0
+    JLT fm_bad
+    ADD r3, r5, r5
+    ADD r3, r3, r3
+    LI r0, fat_cache
+    ADD r3, r3, r0
+    LW r5, [r3]
+    JMP fm_link
+fm_data:
+    MOV r1, r5
     LI r0, 1
     RET
-file_walk_bad:
+fm_hole:
+    MOV r1, r3
+    MOV r2, r4
+    LI r0, 2
+    RET
+fm_end:
+    MOV r1, r3
+    MOV r2, r4
+    LI r0, 3
+    RET
+fm_bad:
     LI r0, 0
+    RET
+
+; file_fill: pone un sector nuevo donde file_map dijo que no habia (r0 = 2 o
+; 3, r1 y r2 como los dejo) -> r0 = el sector, o 0 si el disco esta lleno (y
+; ahi no cambia nada). El hueco se parte: lo de antes queda delante del
+; sector nuevo y lo de despues, detras. La tabla queda cambiada en memoria y
+; fs_dirty avisa que hay que escribirla. Usa r0 a r7.
+file_fill:
+    PUSH r0
+    PUSH r1
+    PUSH r2
+    CALL fs_alloc             ; en la tabla ya queda como ultimo (-1)
+    POP r6                    ; r6 = sectores vacios que quedan delante
+    POP r5                    ; r5 = direccion del enlace
+    POP r7
+    CMPI r0, 0
+    JEQ file_fill_done
+    CMPI r7, 3
+    JEQ file_fill_link
+    LW r1, [r5]               ; partir un hueco: lo que queda detras
+    LI r2, 16
+    SHR r3, r1, r2
+    SUB r3, r3, r6
+    ADDI r3, r3, -1
+    SHL r3, r3, r2
+    LI r2, 0xFFFF
+    AND r1, r1, r2
+    OR r3, r3, r1
+    CMPI r3, 0                ; ni hueco ni sector despues: queda como ultimo
+    JEQ file_fill_link
+    ADD r4, r0, r0
+    ADD r4, r4, r4
+    LI r2, fat_cache
+    ADD r4, r4, r2
+    SW r3, [r4]
+file_fill_link:
+    LI r2, 16
+    SHL r6, r6, r2
+    OR r6, r6, r0
+    SW r6, [r5]
+    LI r2, fs_dirty
+    LI r3, 1
+    SW r3, [r2]
+file_fill_done:
+    RET
+
+; file_walk: r10 = entrada de directorio, r11 = posicion -> r0 como file_map
+; para el sector donde cae el byte anterior a esa posicion, y r13 = ese
+; sector (lo que guarda F_SECTOR), o 0 si es un hueco, si la cadena no llega
+; o si la posicion es 0 (ahi r0 = 1). Usa r0 a r7.
+file_walk:
+    LI r13, 0
+    LI r0, 1
+    CMPI r11, 0
+    JEQ file_walk_done
+    ADDI r2, r11, -1
+    LI r5, 9
+    SHR r2, r2, r5
+    MOV r1, r10
+    CALL file_map
+    CMPI r0, 1
+    JNE file_walk_done
+    MOV r13, r1
+file_walk_done:
     RET
 
 ; read: r1 = descriptor, r2 = bufer, r3 = bytes -> bytes leidos (0 = fin)
@@ -2007,16 +2138,38 @@ read_sector:
     JGE read_done
     LI r5, SECTOR-1
     AND r6, r4, r5
-    CMPI r6, 0
-    JNE read_load
-    CMPI r4, 0                ; empieza un sector: el primero o el siguiente
-    JNE read_advance
-    LW r1, [r10+D_FIRST]
-    JMP read_set
-read_advance:
     LW r1, [r9+F_SECTOR]
+    CMPI r6, 0
+    JEQ read_find
+    CMPI r1, 0                ; en medio de un sector que ya se sabe cual es
+    JNE read_load
+    JMP read_map
+read_find:
+    CMPI r4, 0                ; empieza un sector: lo comun es que sea el que
+    JEQ read_map              ; sigue al anterior en la tabla
+    CMPI r1, 0
+    JEQ read_map
     CALL fat_get
     MOV r1, r0
+    CALL sector_ok
+    CMPI r0, 0
+    JNE read_set
+read_map:
+    MOV r1, r10               ; si no, se lo busca desde el principio
+    LW r2, [r9+F_POS]
+    LI r5, 9
+    SHR r2, r2, r5
+    CALL file_map
+    CMPI r0, 1
+    JEQ read_set
+    CMPI r0, 2
+    JNE sys_err               ; la cadena no llega: un disco danado
+    LI r1, 0                  ; un hueco: ceros
+    SW r1, [r9+F_SECTOR]
+    LI r1, secbuf
+    LI r2, SECTOR
+    CALL memzero
+    JMP read_copy
 read_set:
     SW r1, [r9+F_SECTOR]
 read_load:
@@ -2074,53 +2227,104 @@ sys_write:
     MOV r12, r3               ; r12 = bytes que faltan
     LW r10, [r9+F_ENTRY]
     LI r13, 0                 ; r13 = bytes escritos
+    LW r4, [r9+F_POS]         ; si se va a escribir mas alla del final, lo que
+    LW r5, [r10+D_SIZE]       ; sobraba del ultimo sector pasa a ser parte del
+    CMP r4, r5                ; archivo: tiene que quedar en cero (despues de
+    JLE write_sector          ; un SYS_TRUNC ahi hay bytes viejos)
+    LI r6, SECTOR-1
+    AND r6, r5, r6
+    CMPI r6, 0
+    JEQ write_sector
+    MOV r1, r10
+    ADDI r2, r5, -1
+    LI r3, 9
+    SHR r2, r2, r3
+    CALL file_map
+    CMPI r0, 1
+    JNE write_sector
+    PUSH r1
+    LI r2, secbuf
+    CALL disk_read
+    POP r1
+    CMPI r0, 0
+    JNE write_done
+    LW r5, [r10+D_SIZE]
+    LI r6, SECTOR-1
+    AND r6, r5, r6
+    LI r5, secbuf
+    ADD r5, r5, r6
+    LI r7, 0
+write_wipe:
+    SB r7, [r5]
+    ADDI r5, r5, 1
+    ADDI r6, r6, 1
+    CMPI r6, SECTOR
+    JLT write_wipe
+    LI r2, secbuf
+    CALL disk_write
 write_sector:
     CMPI r12, 0
     JEQ write_done
     LW r4, [r9+F_POS]
     LI r5, SECTOR-1
     AND r6, r4, r5
-    CMPI r6, 0
-    JNE write_reload
-    LW r5, [r10+D_SIZE]
-    CMP r4, r5
-    JGE write_grow
-    CMPI r4, 0                ; ese sector ya es del archivo: se sigue la cadena
-    JNE write_next
-    LW r1, [r10+D_FIRST]
-    JMP write_have
-write_next:
     LW r1, [r9+F_SECTOR]
+    CMPI r6, 0
+    JEQ write_find
+    CMPI r1, 0                ; sigue un sector empezado antes
+    JNE write_reload
+    JMP write_map
+write_find:
+    CMPI r4, 0                ; empieza un sector: lo comun es que sea el que
+    JEQ write_map             ; sigue al anterior, o uno nuevo al final
+    CMPI r1, 0
+    JEQ write_map
     CALL fat_get
+    CMPI r0, -1
+    JNE write_follow
+    LW r5, [r10+D_SIZE]       ; el anterior es el ultimo: si ahi termina el
+    CMP r4, r5                ; archivo, se agrega uno
+    JLT write_done            ; (si no, la cadena se corta: un disco danado)
+    LW r1, [r9+F_SECTOR]
+    ADD r1, r1, r1
+    ADD r1, r1, r1
+    LI r2, fat_cache
+    ADD r1, r1, r2
+    LI r2, 0
+    LI r0, 3
+    JMP write_new
+write_follow:
     MOV r1, r0
-write_have:
     CALL sector_ok
     CMPI r0, 0
-    JEQ write_done            ; la cadena se corta: un disco danado
-    SW r1, [r9+F_SECTOR]
-    JMP write_reload
-write_grow:
-    CALL fs_alloc             ; empieza un sector nuevo
+    JNE write_have
+write_map:
+    MOV r1, r10               ; si no, se lo busca desde el principio
+    LW r2, [r9+F_POS]
+    LI r5, 9
+    SHR r2, r2, r5
+    CALL file_map
+    CMPI r0, 0
+    JEQ write_done            ; un disco danado
+    CMPI r0, 1
+    JEQ write_have
+    CMPI r0, 2
+    JEQ write_new             ; un hueco: se lo llena
+    LW r4, [r9+F_POS]         ; la cadena termina antes: esta bien solo si se
+    LW r5, [r10+D_SIZE]       ; escribe del final en adelante
+    CMP r4, r5
+    JLT write_done
+write_new:
+    CALL file_fill            ; un sector nuevo, en cero
     CMPI r0, 0
     JEQ write_done            ; disco lleno
-    LW r4, [r9+F_POS]
-    CMPI r4, 0
-    JNE write_link
-    SW r0, [r10+D_FIRST]
-    JMP write_linked
-write_link:
-    LW r5, [r9+F_SECTOR]      ; el anterior apunta al nuevo
-    ADD r5, r5, r5
-    ADD r5, r5, r5
-    LI r6, fat_cache
-    ADD r5, r5, r6
-    SW r0, [r5]
-write_linked:
     SW r0, [r9+F_SECTOR]
     LI r1, secbuf
     LI r2, SECTOR
     CALL memzero
     JMP write_copy
+write_have:
+    SW r1, [r9+F_SECTOR]
 write_reload:
     LW r1, [r9+F_SECTOR]      ; sigue un sector empezado en otra llamada
     LI r2, secbuf
@@ -2153,10 +2357,20 @@ write_flush:
     JMP write_sector
 write_done:
     LW r4, [r9+F_POS]         ; la tabla y el directorio solo cambian si crecio
-    LW r5, [r10+D_SIZE]
+    LW r5, [r10+D_SIZE]       ; o si se lleno un hueco
+    LI r6, fs_dirty
+    LW r7, [r6]
     CMP r4, r5
-    JLE write_same
+    JLE write_grown
+    CMPI r13, 0               ; moverse mas alla del final sin escribir nada no
+    JEQ write_grown           ; agranda el archivo
     SW r4, [r10+D_SIZE]
+    LI r7, 1
+write_grown:
+    CMPI r7, 0
+    JEQ write_same
+    LI r7, 0
+    SW r7, [r6]
     CALL date_stamp
     CALL fs_flush
     JMP write_out
@@ -4852,14 +5066,19 @@ fs_alloc_none:
     LI r0, 0
     RET
 
-; fs_free_chain: r1 = primer sector. Libera la cadena; se detiene ante un
-; enlace invalido y nunca da mas pasos que sectores tiene el disco.
+; fs_free_chain: r1 = el enlace al primer sector. Libera la cadena, saltando
+; los huecos; se detiene ante un enlace invalido y nunca da mas pasos que
+; sectores tiene el disco.
 fs_free_chain:
     MOV r6, r1
     LI r5, MAX_SECTORS
 fs_free_loop:
     CMPI r5, 0
     JEQ fs_free_done
+    CMPI r6, 0
+    JLE fs_free_done
+    LI r1, 0xFFFF             ; un hueco no tiene nada que soltar: sigue lo
+    AND r6, r6, r1            ; que viene despues de el
     MOV r1, r6
     CALL sector_ok
     CMPI r0, 0
@@ -5126,25 +5345,36 @@ spawn_alloc:
     ADDI r6, r6, SECTOR-1
     LI r3, SECTOR
     DIV r6, r6, r3
-    LW r7, [r9+D_FIRST]       ; r7 = sector actual
+    LI r7, 0                  ; r7 = sector del archivo que toca
     MOV r5, r11               ; r5 = destino
 spawn_load:
-    CMPI r6, 0
-    JEQ spawn_init
-    MOV r1, r7
-    CALL sector_ok
-    CMPI r0, 0
-    JEQ spawn_load_bad
-    MOV r1, r7
+    CMP r7, r6
+    JGE spawn_init
+    PUSH r5
+    PUSH r6
+    PUSH r7
+    MOV r1, r9
+    MOV r2, r7
+    CALL file_map
+    POP r7
+    POP r6
+    POP r5
+    CMPI r0, 1
+    JEQ spawn_sector
+    CMPI r0, 2
+    JNE spawn_load_bad
+    MOV r1, r5                ; un hueco: ceros
+    LI r2, SECTOR
+    CALL memzero
+    JMP spawn_next
+spawn_sector:
     MOV r2, r5
     CALL disk_read
     CMPI r0, 0
     JNE spawn_load_bad
-    MOV r1, r7
-    CALL fat_get
-    MOV r7, r0
+spawn_next:
     ADDI r5, r5, SECTOR
-    ADDI r6, r6, -1
+    ADDI r7, r7, 1
     JMP spawn_load
 spawn_load_bad:
     MOV r1, r11
@@ -5372,6 +5602,7 @@ fs_entries: .word 0           ; entradas del directorio de este disco
 fs_meta:    .word 0           ; sectores de tabla, directorio y fechas
 fs_data:    .word 0           ; primer sector de datos
 fs_dates:   .word 0           ; 1 si el disco guarda fechas (formato 3)
+fs_dirty:   .word 0           ; 1 si la tabla cambio en memoria y falta escribirla
 
 name_idle:  .asciz "idle"
 name_sh:    .asciz "sh"

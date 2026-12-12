@@ -1,8 +1,11 @@
 // parche ARCHIVO POS TEXTO: escribe TEXTO encima de lo que el archivo tiene
 // desde el byte POS (el primero es el 0), sin tocar lo demas. Si el texto
-// pasa del final, el archivo crece. Muestra abrir en modo 3 y mover().
+// pasa del final, el archivo crece. Si POS ya esta mas alla del final, lo
+// del medio queda como un hueco: se lee como ceros y no ocupa lugar en el
+// disco. Muestra abrir en modo 3 y mover().
 //   escribir nota hola mundo
 //   parche nota 5 MUNDO
+//   parche nota 100000 lejos
 
 func principal(args) {
   var nombre[16];       // 16 numeros = 64 bytes
@@ -38,7 +41,7 @@ func principal(args) {
   }
   si (mover(fd, pos) < 0) {
     cerrar(fd);
-    escribir("parche: el archivo no llega hasta ahi\n");
+    escribir("parche: esa posicion pasa del tamano del disco\n");
     devolver;
   }
   n = grabar(fd, texto, largo);

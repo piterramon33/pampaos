@@ -107,9 +107,9 @@ test('parche escribe en el medio sin tocar el resto, y el archivo crece si se pa
   patch('h1', 1, 'mas');
   assert.equal(m.free(), free - 3);
 
-  // Lo que no se puede: pasado del final, archivos que no están, carpetas.
-  assert.equal(m.run('parche h1500 1513 x'), 'parche: el archivo no llega hasta ahi\n');
-  assert.equal(m.run('parche h0 99999 x'), 'parche: el archivo no llega hasta ahi\n');
+  // Lo que no se puede: pasado del tamaño del disco, archivos que no están, carpetas.
+  // (pasar del final dentro del disco deja un hueco: eso está en huecos.test.js)
+  assert.equal(m.run('parche h0 99999999 x'), 'parche: esa posicion pasa del tamano del disco\n');
   assert.equal(m.run('parche noesta 0 x'), 'parche: no se pudo abrir ese archivo\n');
   assert.equal(m.file('noesta'), null, 'el modo 3 no crea');
   m.run('mkdir carpeta');

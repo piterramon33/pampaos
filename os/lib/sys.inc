@@ -19,7 +19,8 @@
 .equ SYS_READ, 13     ; r1 = descriptor, r2 = bufer, r3 = bytes; devuelve los leidos (0 = fin) o -1
 .equ SYS_WRITE, 14    ; r1 = descriptor, r2 = bufer, r3 = bytes; devuelve los escritos (menos = disco lleno) o -1
 .equ SYS_CLOSE, 15    ; r1 = descriptor
-.equ SYS_SEEK, 47     ; r1 = descriptor (abierto en modo 0 o 3), r2 = posicion de 0 al tamano, o -1 para el final; devuelve donde quedo, o -1
+.equ SYS_SEEK, 47     ; r1 = descriptor (abierto en modo 0 o 3), r2 = posicion de 0 al tamano, o -1 para el final; devuelve donde quedo, o -1.
+                      ; En modo 3 puede pasar del final (hasta el tamano del disco): lo que se escriba ahi deja un hueco, que se lee como ceros y no ocupa sectores
 .equ SYS_TRUNC, 48    ; r1 = descriptor (abierto en modo 3), r2 = tamano nuevo, de 0 al que tiene: el archivo queda de ese largo
                       ; y lo que sobra vuelve al disco; devuelve el tamano, o -1. Si la posicion quedaba mas alla, pasa al final
 .equ SYS_UNLINK, 16   ; r1 = nombre; devuelve 0 o -1
