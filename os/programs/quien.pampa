@@ -1,0 +1,13 @@
+// quien: dice con que usuario estas. El primero es "sistema", que puede todo.
+// Muestra usuario().
+//   quien
+//   como ana quien
+
+#usar usuarios
+
+func principal(args) {
+  var nombre[4];
+  u_nombre(usuario(), nombre);
+  escribir(nombre);
+  escribir("\n");
+}

@@ -1,0 +1,123 @@
+// Usuarios: los nombres de los usuarios de PampaOS. El kernel solo sabe de
+// numeros (0 el sistema, 1 a 7 los demas); los nombres estan en el archivo
+// /usuarios, un renglon por usuario ("1 ana"), y solo valen si ese archivo es
+// del sistema. Lo usan usuario, quien, como, dueno y permiso con "#usar usuarios".
+//
+//   u_numero(nombre)     el numero de ese usuario, o -1 ("sistema" es el 0)
+//   u_nombre(n, buf)     deja en buf (16 bytes) el nombre del usuario n
+//   u_mostrar(ruta)      escribe de quien es y que permiso tiene; -1 si no existe
+
+var u_buf[64];        // 64 numeros = 256 bytes: el archivo /usuarios
+var u_len;
+
+func u_cargar() {
+  var fd;
+  var d;
+  u_len = 0;
+  d = dueno_de("/usuarios");
+  si (d < 0) { devolver 0; }
+  si ((d & 7) != 0) { devolver 0; }
+  fd = abrir("/usuarios", 0);
+  si (fd < 0) { devolver 0; }
+  u_len = leer(fd, u_buf, 255);
+  cerrar(fd);
+  si (u_len < 0) { u_len = 0; }
+  devolver u_len;
+}
+
+func u_igual(a, b) {
+  var i = 0;
+  mientras (byte(a, i) != 0 && byte(a, i) == byte(b, i)) { i = i + 1; }
+  si (byte(a, i) == byte(b, i)) { devolver 1; }
+  devolver 0;
+}
+
+func u_copiar(destino, origen) {
+  var i = 0;
+  mientras (byte(origen, i) != 0 && i < 15) {
+    ponerbyte(destino, i, byte(origen, i));
+    i = i + 1;
+  }
+  ponerbyte(destino, i, 0);
+}
+
+// Pasa al renglon que sigue al que empieza en i.
+func u_sigue(i) {
+  mientras (i < u_len && byte(u_buf, i) != 10) { i = i + 1; }
+  devolver i + 1;
+}
+
+func u_numero(nombre) {
+  var i = 0;
+  var j;
+  var n;
+  var c;
+  si (u_igual(nombre, "sistema")) { devolver 0; }
+  si (byte(nombre, 0) >= '0' && byte(nombre, 0) <= '7' && byte(nombre, 1) == 0) {
+    devolver byte(nombre, 0) - '0';
+  }
+  u_cargar();
+  mientras (i < u_len) {
+    n = byte(u_buf, i) - '0';
+    j = 0;
+    c = 1;
+    mientras (c == 1) {
+      c = 0;
+      si (i + 2 + j < u_len) {
+        si (byte(u_buf, i + 2 + j) != 10 && byte(u_buf, i + 2 + j) == byte(nombre, j)) {
+          j = j + 1;
+          c = 1;
+        }
+      }
+    }
+    c = 0;
+    si (i + 2 + j >= u_len) { c = 1; }
+    si (c == 0) { si (byte(u_buf, i + 2 + j) == 10) { c = 1; } }
+    si (c == 1 && j > 0 && byte(nombre, j) == 0 && n >= 1 && n <= 7 && byte(u_buf, i + 1) == ' ') {
+      devolver n;
+    }
+    i = u_sigue(i);
+  }
+  devolver 0 - 1;
+}
+
+func u_nombre(n, buf) {
+  var i = 0;
+  var j;
+  si (n == 0) {
+    u_copiar(buf, "sistema");
+    devolver 0;
+  }
+  u_cargar();
+  mientras (i < u_len) {
+    si (byte(u_buf, i) - '0' == n && byte(u_buf, i + 1) == ' ') {
+      j = 0;
+      mientras (i + 2 + j < u_len && byte(u_buf, i + 2 + j) != 10 && j < 15) {
+        ponerbyte(buf, j, byte(u_buf, i + 2 + j));
+        j = j + 1;
+      }
+      ponerbyte(buf, j, 0);
+      si (j > 0) { devolver 0; }
+    }
+    i = u_sigue(i);
+  }
+  u_copiar(buf, "usuario ");
+  ponerbyte(buf, 8, '0' + n);
+  ponerbyte(buf, 9, 0);
+  devolver 0;
+}
+
+func u_mostrar(ruta) {
+  var nombre[4];
+  var d;
+  d = dueno_de(ruta);
+  si (d < 0) { devolver 0 - 1; }
+  u_nombre(d & 7, nombre);
+  escribir(ruta);
+  escribir(": de ");
+  escribir(nombre);
+  si ((d & 8) != 0) { escribir(", privado"); }
+  si ((d & 16) != 0) { escribir(", compartido"); }
+  escribir("\n");
+  devolver 0;
+}

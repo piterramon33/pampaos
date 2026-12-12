@@ -267,11 +267,11 @@ test('un disco del formato anterior acepta la marca y la conserva al convertirse
   assert.equal(again.run('rm nota'), '');
 });
 
-test('un valor raro en ese byte no cuenta como marca, ni en el kernel ni afuera', async () => {
+test('los otros bits de ese byte (el dueno) no cuentan como marca, y proteger no los toca', async () => {
   const m = await machine({
     prepare: (d) => {
       basics(d);
-      d[entryOf(d, 'nota') + 31] = 7;
+      d[entryOf(d, 'nota') + 31] = 6;
       d[entryOf(d, 'c') + 31] = 1; // una carpeta "marcada" a mano
     },
   });
@@ -280,9 +280,9 @@ test('un valor raro en ese byte no cuenta como marca, ni en el kernel ni afuera'
   assert.equal(m.run('parche nota 0 H'), '');
   assert.equal(m.run('proteger nota'), '');
   assert.equal(m.locked('nota'), true);
-  assert.equal(m.disk[entryOf(m.disk, 'nota') + 31], 1);
+  assert.equal(m.disk[entryOf(m.disk, 'nota') + 31], 7);
   assert.equal(m.run('proteger -n nota'), '');
-  assert.equal(m.disk[entryOf(m.disk, 'nota') + 31], 0);
+  assert.equal(m.disk[entryOf(m.disk, 'nota') + 31], 6);
   assert.equal(m.run('rm nota'), '');
   assert.equal(m.run('mv c d'), '');
   assert.equal(m.run('rm -r d'), '');

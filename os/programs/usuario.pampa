@@ -1,0 +1,68 @@
+// usuario [NOMBRE]: crea un usuario, o sin nombre muestra los que hay. Solo
+// el sistema los crea. Hay lugar para siete; cada uno queda con un numero del
+// 1 al 7, que es lo unico que conoce el kernel: los nombres se guardan en el
+// archivo /usuarios. No hay contrasenas: quien esta en la primera shell es el
+// sistema y puede pasar a ser cualquiera con como.
+//   usuario ana
+//   usuario
+//   como ana
+
+#usar usuarios
+
+func principal(args) {
+  var nombre[4];
+  var renglon[5];
+  var i = 0;
+  var n = 1;
+  var c;
+  var fd;
+  si (byte(args, 0) == 0) {
+    escribir("0 sistema\n");
+    u_cargar();
+    ponerbyte(u_buf, u_len, 0);
+    escribir(u_buf);
+    devolver;
+  }
+  si (usuario() != 0) {
+    escribir("usuario: solo el sistema crea usuarios\n");
+    devolver;
+  }
+  mientras (byte(args, i) != 0) {
+    c = byte(args, i);
+    si (i >= 15 || !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9' && i > 0))) {
+      escribir("usuario: el nombre va en minusculas y numeros, empieza con una letra y tiene hasta 15\n");
+      devolver;
+    }
+    i = i + 1;
+  }
+  c = dueno_de("/usuarios");
+  si (c >= 0 && (c & 7) != 0) {
+    escribir("usuario: el archivo /usuarios no es del sistema y no vale: borralo y crea los usuarios de nuevo\n");
+    devolver;
+  }
+  si (u_numero(args) >= 0) {
+    escribir("usuario: ya existe\n");
+    devolver;
+  }
+  mientras (n <= 7) {
+    u_nombre(n, nombre);
+    si (byte(nombre, 7) == ' ') { romper; }
+    n = n + 1;
+  }
+  si (n > 7) {
+    escribir("usuario: no hay lugar para mas (son siete)\n");
+    devolver;
+  }
+  fd = abrir("/usuarios", 2);
+  si (fd < 0) {
+    escribir("usuario: no se pudo escribir el archivo /usuarios\n");
+    devolver;
+  }
+  ponerbyte(renglon, 0, '0' + n);
+  ponerbyte(renglon, 1, ' ');
+  u_copiar(renglon + 2, args);
+  ponerbyte(renglon, 2 + i, 10);
+  c = grabar(fd, renglon, 3 + i);
+  cerrar(fd);
+  si (c != 3 + i) { escribir("usuario: el disco se lleno\n"); }
+}

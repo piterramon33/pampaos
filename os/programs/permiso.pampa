@@ -1,0 +1,42 @@
+// permiso ARCHIVO [comun|privado|compartido]: que pueden hacer los demas con
+// un archivo o una carpeta tuyos. comun: lo leen y no lo cambian (asi nace
+// todo). privado: no lo leen ni lo corren, y a una carpeta no entran.
+// compartido: tambien lo cambian, y en una carpeta crean y borran. Sin la
+// palabra, muestra como esta. Lo cambia el dueno, o el sistema. Muestra permiso().
+//   permiso diario privado
+//   permiso comun compartido
+//   permiso diario
+
+#usar usuarios
+
+func principal(args) {
+  var modo = 0 - 1;
+  var ruta[16];
+  var i = 0;
+  var n = 0;
+  mientras (byte(args, i) != 0 && byte(args, i) != ' ' && n < 63) {
+    ponerbyte(ruta, n, byte(args, i));
+    n = n + 1;
+    i = i + 1;
+  }
+  ponerbyte(ruta, n, 0);
+  mientras (byte(args, i) == ' ') { i = i + 1; }
+  si (n == 0) {
+    escribir("uso: permiso ARCHIVO [comun|privado|compartido]\n");
+    devolver;
+  }
+  si (byte(args, i) == 0) {
+    si (u_mostrar(ruta) < 0) { escribir("permiso: no existe\n"); }
+    devolver;
+  }
+  si (u_igual(args + i, "comun")) { modo = 0; }
+  si (u_igual(args + i, "privado")) { modo = 1; }
+  si (u_igual(args + i, "compartido")) { modo = 2; }
+  si (modo < 0) {
+    escribir("uso: permiso ARCHIVO [comun|privado|compartido]\n");
+    devolver;
+  }
+  si (permiso(ruta, modo) < 0) {
+    escribir("permiso: no se pudo (no existe, o no es tuyo)\n");
+  }
+}

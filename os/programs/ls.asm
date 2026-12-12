@@ -76,6 +76,34 @@ plain:
     LI r1, s_names
     CALL u_puts
 when:
+    LI r1, entry              ; de quien es, si no es del sistema, y si es privado
+    LI r0, SYS_OWNER          ; o compartido
+    SYSCALL
+    CMPI r0, 0
+    JLE dated
+    MOV r9, r0
+    LI r3, 7
+    AND r11, r9, r3
+    CMPI r11, 0
+    JEQ mode
+    LI r1, s_of
+    CALL u_puts
+    CALL owner_name
+mode:
+    LI r3, 8
+    AND r3, r9, r3
+    CMPI r3, 0
+    JEQ mode_shared
+    LI r1, s_priv
+    CALL u_puts
+mode_shared:
+    LI r3, 16
+    AND r3, r9, r3
+    CMPI r3, 0
+    JEQ dated
+    LI r1, s_shared
+    CALL u_puts
+dated:
     LI r1, entry              ; la fecha, si el disco la guarda y la tiene
     LI r0, SYS_FDATE
     SYSCALL
@@ -101,6 +129,88 @@ done:
     LI r0, SYS_EXIT
     SYSCALL
 
+; owner_name: muestra el nombre del usuario r11. Los nombres estan en el
+; archivo /usuarios ("1 ana", un renglon por usuario), que se lee una vez y
+; solo vale si es del sistema; sin nombre, muestra "usuario N".
+owner_name:
+    LI r4, users_seen
+    LW r5, [r4]
+    CMPI r5, 0
+    JNE on_scan
+    LI r5, 1
+    SW r5, [r4]
+    LI r1, s_users
+    LI r0, SYS_OWNER
+    SYSCALL
+    CMPI r0, 0
+    JLT on_scan
+    LI r3, 7
+    AND r3, r0, r3
+    CMPI r3, 0
+    JNE on_scan
+    LI r1, s_users
+    LI r2, 0
+    LI r0, SYS_OPEN
+    SYSCALL
+    CMPI r0, 0
+    JLT on_scan
+    MOV r12, r0
+    MOV r1, r12
+    LI r2, users
+    LI r3, 255
+    LI r0, SYS_READ
+    SYSCALL
+    MOV r13, r0
+    MOV r1, r12
+    LI r0, SYS_CLOSE
+    SYSCALL
+    LI r4, users
+    LI r5, 0
+    CMPI r13, 0
+    JLE on_cut
+    ADD r4, r4, r13
+on_cut:
+    SB r5, [r4]
+on_scan:
+    LI r4, users
+on_line:
+    LB r5, [r4]
+    CMPI r5, 0
+    JEQ on_none
+    ADDI r6, r11, 48
+    CMP r5, r6
+    JNE on_skip
+    LB r5, [r4+1]
+    CMPI r5, ' '
+    JNE on_skip
+    ADDI r4, r4, 2
+on_put:
+    LB r1, [r4]
+    CMPI r1, 0
+    JEQ on_done
+    CMPI r1, 10
+    JEQ on_done
+    PUSH r4
+    CALL u_putc
+    POP r4
+    ADDI r4, r4, 1
+    JMP on_put
+on_skip:
+    LB r5, [r4]
+    CMPI r5, 0
+    JEQ on_none
+    ADDI r4, r4, 1
+    CMPI r5, 10
+    JNE on_skip
+    JMP on_line
+on_none:
+    LI r1, s_user
+    CALL u_puts
+    MOV r1, r11
+    CALL u_putdec
+on_done:
+    RET
+
 .include "os/lib/ulib.inc"
 
 s_bytes:   .asciz " bytes"
@@ -109,6 +219,13 @@ s_dir:     .asciz "carpeta"
 s_sep:     .asciz ", "
 s_names:   .asciz " nombres"
 s_missing: .asciz "no existe esa carpeta\n"
+s_of:      .asciz ", de "
+s_priv:    .asciz ", privado"
+s_shared:  .asciz ", compartido"
+s_user:    .asciz "usuario "
+s_users:   .asciz "/usuarios"
     .align 4
 entry:   .space 24
 stamp:   .space 20
+users_seen: .word 0
+users:   .space 256

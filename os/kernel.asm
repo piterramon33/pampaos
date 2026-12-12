@@ -132,7 +132,8 @@
 .equ P_EOF,     120           ; ya se le aviso que su entrada termino
 .equ P_PUTS,    124           ; bytes ya entregados de un puts que quedo a medias
 .equ P_CWD,     128           ; su carpeta actual: 0 la raiz, o numero de entrada + 1
-.equ P_SIZE,    132
+.equ P_UID,     132           ; su usuario: 0 el sistema, que puede todo; lo heredan los que lanza
+.equ P_SIZE,    136
 
 ; Tuberias: lo que un proceso escribe lo lee otro.
 .equ NPIPE,     3
@@ -178,7 +179,13 @@
 .equ D_USED,    28            ; un byte: 1 = en uso
 .equ D_KIND,    29            ; un byte: 0 archivo, 1 carpeta, 2 otro nombre de un archivo (D_SIZE dice cual: su numero de entrada + 1)
 .equ D_PARENT,  30            ; un byte: la carpeta donde esta (0 la raiz, o numero de entrada + 1)
-.equ D_LOCK,    31            ; un byte: 1 = de solo lectura (solo archivos)
+.equ D_LOCK,    31            ; un byte de marcas: bit 0 = de solo lectura (solo archivos), bits 1 a 3 = el
+                              ; usuario dueno, bit 4 = privado, bit 5 = compartido
+.equ L_LOCK,    1
+.equ L_OWNER,   14
+.equ L_PRIV,    16            ; los demas no lo leen ni entran
+.equ L_SHARED,  32            ; los demas tambien pueden cambiarlo
+.equ NUSER,     8
 .equ PATH_MAX,  64            ; una ruta, con el 0 final
 .equ DEPTH_MAX, 3             ; carpetas una adentro de otra
 .equ D_ENTRY,   32
@@ -450,6 +457,9 @@ sys_entry:
     LW r1, [r8+P_REGS+4]
     LW r2, [r8+P_REGS+8]
     LW r3, [r8+P_REGS+12]
+    LW r4, [r8+P_UID]         ; de quien es lo que se pide
+    LI r5, cur_uid
+    SW r4, [r5]
     CMPI r0, SYS_EXIT
     JEQ sys_exit
     CMPI r0, SYS_PUTC
@@ -562,6 +572,16 @@ sys_entry:
     JEQ sys_link
     CMPI r0, SYS_NLINK
     JEQ sys_nlink
+    CMPI r0, SYS_GETUID
+    JEQ sys_getuid
+    CMPI r0, SYS_SETUID
+    JEQ sys_setuid
+    CMPI r0, SYS_CHOWN
+    JEQ sys_chown
+    CMPI r0, SYS_CHMOD
+    JEQ sys_chmod
+    CMPI r0, SYS_OWNER
+    JEQ sys_owner
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -627,7 +647,13 @@ sys_spawn:
     SW r3, [r4+4]
 sys_spawn_any:
     MOV r9, r2
+    LI r4, pw_lenient
+    LI r3, 1
+    SW r3, [r4]
     CALL path_leaf
+    LI r4, pw_lenient
+    LI r3, 0
+    SW r3, [r4]
     CMPI r0, 0
     JNE sys_err
     LI r2, argbuf
@@ -645,7 +671,13 @@ sys_spawn_go:
     LI r4, path_slash         ; un nombre solo se busca primero en la raiz, donde
     LW r4, [r4]               ; estan los programas del sistema, y despues en la
     CMPI r4, 0                ; carpeta actual; una ruta, solo donde dice
-    JNE sys_spawn_here
+    JEQ sys_spawn_root
+    LI r4, pw_blocked         ; (y no por una carpeta en la que no se puede estar)
+    LW r4, [r4]
+    CMPI r4, 0
+    JNE sys_err
+    JMP sys_spawn_here
+sys_spawn_root:
     LI r4, lk_parent
     LI r3, 0
     SW r3, [r4]
@@ -657,6 +689,10 @@ sys_spawn_go:
     LW r3, [r8+P_CWD]
     CMPI r3, 0
     JEQ sys_ret
+    LI r4, pw_blocked
+    LW r4, [r4]
+    CMPI r4, 0
+    JNE sys_ret
     LI r4, lk_parent
     SW r3, [r4]
 sys_spawn_here:
@@ -671,6 +707,8 @@ sys_spawn_made:
     CALL pcb_of
     LW r5, [r8+P_CWD]
     SW r5, [r0+P_CWD]
+    LW r5, [r8+P_UID]
+    SW r5, [r0+P_UID]
     LI r4, spio_in
     LW r5, [r4]
     SW r5, [r0+P_IN]
@@ -1045,6 +1083,13 @@ sys_kill:
     LW r3, [r9+P_STATE]
     CMPI r3, ST_FREE
     JEQ sys_err
+    LW r4, [r8+P_UID]         ; cada uno termina lo suyo; el sistema, lo de cualquiera
+    CMPI r4, 0
+    JEQ kill_go
+    LW r5, [r9+P_UID]
+    CMP r4, r5
+    JNE sys_err
+kill_go:
     MOV r1, r9
     CALL proc_free
     CALL wake_all
@@ -1758,6 +1803,11 @@ open_kind_ok:
     JNE open_write
     CMPI r10, 0
     JEQ sys_err
+    MOV r1, r10               ; ni uno privado de otro usuario
+    LI r2, 0
+    CALL entry_may
+    CMPI r0, 0
+    JEQ sys_err
     MOV r1, r10               ; no se lee un archivo que alguien esta escribiendo:
     CALL entry_writer         ; el que lee de uno que crece no terminaria nunca
     CMPI r0, 0
@@ -1770,9 +1820,16 @@ open_write:
     JEQ sys_err
     JMP open_create
 open_exists:
-    LB r6, [r10+D_LOCK]       ; ni uno de solo lectura
-    CMPI r6, 1
+    MOV r1, r10               ; no se escribe en el archivo de otro (salvo que
+    LI r2, 1                  ; sea compartido)
+    CALL entry_may
+    CMPI r0, 0
     JEQ sys_err
+    LB r6, [r10+D_LOCK]       ; ni uno de solo lectura
+    LI r5, L_LOCK
+    AND r6, r6, r5
+    CMPI r6, 0
+    JNE sys_err
     MOV r1, r10               ; no se pisa un archivo que alguien tiene abierto
     CALL entry_open
     CMPI r0, 0
@@ -1800,6 +1857,11 @@ open_append:                  ; lo que hay queda: se escribe desde el final
     JEQ sys_err
     JMP open_fill
 open_create:
+    LI r1, lk_parent          ; para crear hay que poder cambiar la carpeta
+    LW r1, [r1]
+    CALL dir_may
+    CMPI r0, 0
+    JEQ sys_err
     LI r10, dir_cache
     LI r5, fs_entries
     LW r5, [r5]
@@ -1822,6 +1884,10 @@ open_new:
     CALL strncpy
     LI r3, 1
     SW r3, [r10+D_USED]
+    LI r4, cur_uid            ; el que lo crea es el dueno
+    LW r4, [r4]
+    ADD r4, r4, r4
+    SB r4, [r10+D_LOCK]
     LI r3, lk_parent
     LW r3, [r3]
     SB r3, [r10+D_PARENT]
@@ -2445,6 +2511,10 @@ unlink_file:
     CMPI r0, 0
     JNE sys_err
 unlink_go:
+    MOV r1, r10               ; lo borra el dueno (o cualquiera si es compartido),
+    CALL entry_may_remove     ; o el dueno de la carpeta donde esta
+    CMPI r0, 0
+    JEQ sys_err
     MOV r1, r10               ; ni a uno abierto, por el nombre que sea
     CALL entry_in_use
     CMPI r0, 0
@@ -2472,6 +2542,15 @@ sys_rmtree:
     LB r3, [r10+D_KIND]
     CMPI r3, 1
     JNE unlink_file
+    MOV r1, r10               ; la carpeta la borra quien puede borrarla; lo de
+    CALL entry_may_remove     ; adentro se va con ella si la carpeta es suya, y
+    CMPI r0, 0                ; si no, solo si puede cambiar cada cosa
+    JEQ sys_err
+    MOV r1, r10
+    LI r2, 2
+    CALL entry_may
+    LI r1, rm_mine
+    SW r0, [r1]
     LI r1, rm_mark
     LI r2, DIR_MAX*SEC_ENTRIES
     CALL memzero
@@ -2525,6 +2604,18 @@ rmtree_busy:
     LB r6, [r4]
     CMPI r6, 0
     JEQ rmtree_busy_next
+    LI r1, rm_mine
+    LW r1, [r1]
+    CMPI r1, 0
+    JNE rmtree_allowed
+    CMP r11, r10
+    JEQ rmtree_allowed
+    MOV r1, r11
+    LI r2, 1
+    CALL entry_may
+    CMPI r0, 0
+    JEQ sys_err
+rmtree_allowed:
     MOV r1, r11               ; ni ser (un nombre de) un archivo de solo lectura
     CALL entry_locked
     CMPI r0, 0
@@ -2582,6 +2673,240 @@ rmtree_del_next:
     CALL fs_flush
     JMP sys_ok
 
+; Usuarios y permisos. Cada proceso tiene un usuario (P_UID), un numero de 0
+; a 7 que heredan los programas que lanza. El 0 es el sistema: puede todo y
+; es el unico que cambia de usuario (SYS_SETUID) o le cambia el dueno a algo
+; (SYS_CHOWN). Cada archivo y cada carpeta tiene un dueno, el que lo creo, y
+; puede ser privado (los demas no lo leen, no lo lanzan ni entran) o
+; compartido (los demas tambien lo cambian). Sin esas marcas los demas leen
+; pero no cambian. Todo va en el byte D_LOCK, y para un nombre de mas vale lo
+; del archivo. La marca de solo lectura es aparte y frena tambien al dueno y
+; al sistema. El kernel solo sabe de numeros: los nombres de los usuarios
+; estan en el archivo "usuarios" y los miran los programas.
+
+; entry_may: r1 = entrada, r2 = 0 leerla, 1 cambiarla, 2 ser el dueno ->
+; r0 = 1 si el usuario de la llamada en curso puede. Usa r0, r1, r2, r4 a r6.
+entry_may:
+    PUSH r10
+    PUSH r2
+    MOV r10, r1
+    CALL entry_resolve
+    POP r2
+    LI r0, 1
+    LI r4, cur_uid
+    LW r4, [r4]
+    CMPI r4, 0
+    JEQ entry_may_ret
+    LB r5, [r10+D_LOCK]
+    LI r1, L_OWNER
+    AND r6, r5, r1
+    ADD r4, r4, r4
+    CMP r6, r4
+    JEQ entry_may_ret
+    CMPI r2, 2
+    JEQ entry_may_no
+    LI r1, L_PRIV
+    CMPI r2, 0
+    JEQ entry_may_bit
+    LI r1, L_SHARED
+entry_may_bit:
+    AND r6, r5, r1
+    CMPI r2, 0
+    JEQ entry_may_read
+    CMPI r6, 0                ; cambiar: solo si es compartido
+    JNE entry_may_ret
+    JMP entry_may_no
+entry_may_read:
+    CMPI r6, 0                ; leer: salvo que sea privado
+    JEQ entry_may_ret
+entry_may_no:
+    LI r0, 0
+entry_may_ret:
+    POP r10
+    RET
+
+; dir_entry: r1 = numero de entrada + 1 -> r1 = la entrada. Usa r0.
+dir_entry:
+    ADDI r1, r1, -1
+    LI r0, 5
+    SHL r1, r1, r0
+    LI r0, dir_cache
+    ADD r1, r1, r0
+    RET
+
+; dir_may: r1 = una carpeta (0 la raiz, o numero de entrada + 1) -> r0 = 1 si
+; el usuario puede crear cosas en ella. En la raiz crea cualquiera.
+dir_may:
+    LI r0, 1
+    CMPI r1, 0
+    JEQ dir_may_ret
+    CALL dir_entry
+    LI r2, 1
+    CALL entry_may
+dir_may_ret:
+    RET
+
+; dir_reach: r1 = una carpeta (0 la raiz, o numero de entrada + 1) -> r0 = 1 si
+; el usuario puede estar en ella: ni ella ni las que la contienen son
+; privadas de otro. Usa r0 a r2 y r4 a r6.
+dir_reach:
+    PUSH r9
+    PUSH r11
+    MOV r9, r1
+    LI r11, 4                 ; son 3 niveles: en un disco danado no da vueltas
+dir_reach_loop:
+    LI r0, 1
+    CMPI r9, 0
+    JEQ dir_reach_ret
+    LI r0, 0
+    CMPI r11, 0
+    JEQ dir_reach_ret
+    ADDI r11, r11, -1
+    CMPI r9, 1
+    JLT dir_reach_ret
+    LI r4, fs_entries
+    LW r4, [r4]
+    CMP r9, r4
+    JGT dir_reach_ret
+    MOV r1, r9
+    CALL dir_entry
+    PUSH r1
+    LI r2, 0
+    CALL entry_may
+    POP r1
+    CMPI r0, 0
+    JEQ dir_reach_ret
+    LB r9, [r1+D_PARENT]
+    JMP dir_reach_loop
+dir_reach_ret:
+    POP r11
+    POP r9
+    RET
+
+; entry_may_remove: r1 = entrada -> r0 = 1 si el usuario puede sacarla de su
+; carpeta (borrarla o cambiarle el nombre): si puede cambiarla, o si la
+; carpeta donde esta es suya.
+entry_may_remove:
+    PUSH r1
+    LI r2, 1
+    CALL entry_may
+    POP r1
+    CMPI r0, 1
+    JEQ entry_may_remove_ret
+    LB r1, [r1+D_PARENT]
+    CMPI r1, 1                ; en un disco danado puede haber cualquier numero
+    JLT entry_may_remove_ret
+    LI r4, fs_entries
+    LW r4, [r4]
+    CMP r1, r4
+    JGT entry_may_remove_ret
+    CALL dir_entry
+    LI r2, 2
+    CALL entry_may
+entry_may_remove_ret:
+    RET
+
+; getuid: devuelve el usuario del proceso
+sys_getuid:
+    LW r0, [r8+P_UID]
+    JMP sys_ret
+
+; setuid: r1 = usuario. Solo el sistema, y no hay vuelta: el proceso y los
+; que lance quedan con ese usuario.
+sys_setuid:
+    LW r4, [r8+P_UID]
+    CMPI r4, 0
+    JNE sys_err
+    CMPI r1, 0
+    JLT sys_err
+    CMPI r1, NUSER
+    JGE sys_err
+    SW r1, [r8+P_UID]
+    JMP sys_ok
+
+; perm_find: r1 = ruta -> r10 = el archivo o la carpeta (si es un nombre de
+; mas, el archivo), o salta a sys_err. Para las tres que siguen.
+perm_find:
+    CALL path_leaf
+    CMPI r0, 0
+    JNE sys_err_pop
+    LI r1, namebuf
+    CALL fs_lookup
+    MOV r10, r0
+    CMPI r10, 0
+    JEQ sys_err_pop
+    CALL entry_resolve
+    CMPI r0, 0
+    JNE sys_err_pop
+    RET
+sys_err_pop:
+    POP r0                    ; la direccion de vuelta de perm_find
+    JMP sys_err
+
+; chown: r1 = ruta, r2 = usuario. Solo el sistema.
+sys_chown:
+    MOV r12, r2
+    LW r4, [r8+P_UID]
+    CMPI r4, 0
+    JNE sys_err
+    CMPI r12, 0
+    JLT sys_err
+    CMPI r12, NUSER
+    JGE sys_err
+    CALL perm_find
+    LB r3, [r10+D_LOCK]
+    LI r4, 0xF1
+    AND r3, r3, r4
+    ADD r12, r12, r12
+    OR r3, r3, r12
+    SB r3, [r10+D_LOCK]
+    CALL fs_flush
+    JMP sys_ok
+
+; chmod: r1 = ruta, r2 = 0 comun, 1 privado, 2 compartido, o -1 para
+; preguntar -> como quedo. Lo cambia el dueno, o el sistema.
+sys_chmod:
+    MOV r12, r2
+    CMPI r12, -1
+    JLT sys_err
+    CMPI r12, 2
+    JGT sys_err
+    CALL perm_find
+    CMPI r12, -1
+    JEQ chmod_get
+    MOV r1, r10
+    LI r2, 2
+    CALL entry_may
+    CMPI r0, 0
+    JEQ sys_err
+    LB r3, [r10+D_LOCK]
+    LI r4, 0xCF
+    AND r3, r3, r4
+    LI r4, 4
+    SHL r12, r12, r4          ; 1 -> 16 (privado), 2 -> 32 (compartido)
+    OR r3, r3, r12
+    SB r3, [r10+D_LOCK]
+    PUSH r10
+    CALL fs_flush
+    POP r10
+chmod_get:
+    LB r0, [r10+D_LOCK]
+    LI r4, 4
+    SHR r0, r0, r4
+    LI r4, 3
+    AND r0, r0, r4
+    JMP sys_ret
+
+; owner: r1 = ruta -> el dueno, mas 8 si es privado o 16 si es compartido
+sys_owner:
+    CALL perm_find
+    LB r0, [r10+D_LOCK]
+    LI r4, 1
+    SHR r0, r0, r4
+    LI r4, 31
+    AND r0, r0, r4
+    JMP sys_ret
+
 ; Nombres. Un archivo puede tener mas de un nombre (SYS_LINK). Una sola
 ; entrada es la duena: tiene el tamano, el primer sector, la marca y la
 ; fecha. Cada nombre mas es una entrada de tipo 2 que en D_SIZE lleva el
@@ -2632,8 +2957,10 @@ entry_locked:
     CMPI r4, 0
     JNE entry_locked_ret
     LB r4, [r10+D_LOCK]
-    CMPI r4, 1
-    JNE entry_locked_ret
+    LI r5, L_LOCK
+    AND r4, r4, r5
+    CMPI r4, 0
+    JEQ entry_locked_ret
     LI r0, 1
 entry_locked_ret:
     POP r10
@@ -2750,6 +3077,11 @@ sys_link:
     LB r3, [r10+D_KIND]
     CMPI r3, 0
     JNE sys_err
+    MOV r1, r10               ; otro nombre deja escribirlo desde otro lado: solo
+    LI r2, 1                  ; para quien ya puede cambiarlo
+    CALL entry_may
+    CMPI r0, 0
+    JEQ sys_err
     MOV r11, r10              ; r11 = el archivo
     MOV r1, r9
     CALL path_leaf            ; namebuf = nombre nuevo, lk_parent = su carpeta
@@ -2759,6 +3091,11 @@ sys_link:
     CALL fs_lookup
     CMPI r0, 0
     JNE sys_err               ; ya hay algo con ese nombre
+    LI r1, lk_parent
+    LW r1, [r1]
+    CALL dir_may
+    CMPI r0, 0
+    JEQ sys_err
     LI r10, dir_cache
     LI r5, fs_entries
     LW r5, [r5]
@@ -3054,6 +3391,10 @@ sys_rename:
     MOV r10, r0               ; r10 = el archivo que cambia de nombre
     CMPI r10, 0
     JEQ sys_err
+    MOV r1, r10               ; sacarle el nombre viejo es como borrarlo
+    CALL entry_may_remove
+    CMPI r0, 0
+    JEQ sys_err
     MOV r1, r10               ; un archivo de solo lectura se queda con sus nombres
     CALL entry_locked
     CMPI r0, 0
@@ -3083,6 +3424,14 @@ sys_rename:
     CMP r12, r13
     JEQ sys_ok
 rename_other:
+    CMPI r11, 0               ; un nombre nuevo en una carpeta: hay que poder
+    JNE rename_kind           ; cambiarla (lo que se reemplaza se mira abajo)
+    LI r1, lk_parent
+    LW r1, [r1]
+    CALL dir_may
+    CMPI r0, 0
+    JEQ sys_err
+rename_kind:
     LB r3, [r10+D_KIND]       ; una carpeta solo cambia de nombre: no se muda
     CMPI r3, 1                ; a otra ni reemplaza nada
     JNE rename_file
@@ -3099,6 +3448,10 @@ rename_file:
     LB r3, [r11+D_KIND]       ; y nada reemplaza a una carpeta
     CMPI r3, 1
     JEQ sys_err
+    MOV r1, r11               ; ni a lo que uno no puede borrar
+    CALL entry_may_remove
+    CMPI r0, 0
+    JEQ sys_err
     MOV r1, r11               ; ni a (un nombre de) un archivo de solo lectura
     CALL entry_locked
     CMPI r0, 0
@@ -3107,6 +3460,22 @@ rename_file:
     CALL entry_in_use
     CMPI r0, 0
     JNE sys_err
+    LB r3, [r10+D_KIND]       ; el archivo que entra queda con el dueno y el
+    CMPI r3, 0                ; permiso del que reemplaza: asi guardar armando uno
+    JNE rename_drop           ; aparte y renombrandolo no vuelve comun uno privado
+    PUSH r10
+    MOV r10, r11
+    CALL entry_resolve
+    LB r12, [r10+D_LOCK]
+    POP r10
+    LI r4, 0x3E
+    AND r12, r12, r4
+    LB r3, [r10+D_LOCK]
+    LI r4, L_LOCK
+    AND r3, r3, r4
+    OR r3, r3, r12
+    SB r3, [r10+D_LOCK]
+rename_drop:
     MOV r1, r11
     CALL entry_release
 rename_set:
@@ -3151,8 +3520,15 @@ sys_protect:
     CMPI r12, 1
     JGT sys_err
     LB r3, [r10+D_LOCK]
+    LI r4, L_LOCK
+    AND r3, r3, r4
     CMP r3, r12
     JEQ protect_get
+    MOV r1, r10               ; la marca la cambia quien puede cambiar el archivo
+    LI r2, 1
+    CALL entry_may
+    CMPI r0, 0
+    JEQ sys_err
     CMPI r12, 1
     JNE protect_set
     MOV r1, r10
@@ -3160,15 +3536,19 @@ sys_protect:
     CMPI r0, 0
     JNE sys_err
 protect_set:
-    SB r12, [r10+D_LOCK]
+    LB r3, [r10+D_LOCK]       ; el dueno y las otras marcas quedan
+    LI r4, 0xFE
+    AND r3, r3, r4
+    OR r3, r3, r12
+    SB r3, [r10+D_LOCK]
     PUSH r10
     CALL fs_flush
     POP r10
 protect_get:
     LB r0, [r10+D_LOCK]
-    CMPI r0, 1
-    JEQ sys_ret
-    JMP sys_ok
+    LI r4, L_LOCK
+    AND r0, r0, r4
+    JMP sys_ret
 
 ; mkdir: r1 = ruta de la carpeta nueva
 sys_mkdir:
@@ -3205,6 +3585,11 @@ mkdir_find:
     JNE mkdir_find
     JMP sys_err               ; directorio lleno
 mkdir_new:
+    LI r1, lk_parent          ; para crear hay que poder cambiar la carpeta
+    LW r1, [r1]
+    CALL dir_may
+    CMPI r0, 0
+    JEQ sys_err
     MOV r1, r10
     LI r2, D_ENTRY
     CALL memzero
@@ -3215,6 +3600,10 @@ mkdir_new:
     LI r3, 1
     SB r3, [r10+D_USED]
     SB r3, [r10+D_KIND]
+    LI r4, cur_uid            ; el que la crea es el dueno
+    LW r4, [r4]
+    ADD r4, r4, r4
+    SB r4, [r10+D_LOCK]
     LI r3, lk_parent
     LW r3, [r3]
     SB r3, [r10+D_PARENT]
@@ -3233,7 +3622,17 @@ sys_chdir:
     CALL path_walk
     CMPI r0, 0
     JLT sys_err
-    SW r0, [r8+P_CWD]
+    MOV r9, r0
+    CMPI r9, 0                ; a una carpeta privada de otro no se entra
+    JEQ chdir_set
+    MOV r1, r9
+    CALL dir_entry
+    LI r2, 0
+    CALL entry_may
+    CMPI r0, 0
+    JEQ sys_err
+chdir_set:
+    SW r9, [r8+P_CWD]
     JMP sys_ok
 
 ; getcwd: r1 = bufer de PATH_MAX bytes, donde queda la ruta de la carpeta
@@ -3305,6 +3704,12 @@ getcwd_out:
 ; carpeta de la carpeta actual, 3 si esta en uso en otra carpeta (no dice
 ; nada de ella), 0 si esta vacia y -1 si no hay mas.
 sys_readdir:
+    LW r1, [r8+P_CWD]         ; no se lista una carpeta en la que no se puede estar
+    CALL dir_reach
+    CMPI r0, 0
+    JEQ sys_err
+    LW r1, [r8+P_REGS+4]
+    LW r2, [r8+P_REGS+8]
     LI r3, fs_entries
     LW r3, [r3]
     CMP r1, r3
@@ -4873,10 +5278,25 @@ path_walk:
     LI r3, 0
     LI r4, path_slash
     SW r3, [r4]
+    LI r4, pw_blocked
+    SW r3, [r4]
     LB r2, [r9]
     CMPI r2, '/'
-    JNE pw_next
+    JNE pw_rel
     LI r10, 0
+    JMP pw_next
+pw_rel:
+    MOV r1, r10               ; una ruta que sale de la carpeta actual: hay que
+    CALL dir_reach            ; poder estar en ella (pudo volverse privada, o el
+    CMPI r0, 0                ; proceso cambio de usuario estando adentro)
+    JNE pw_next
+    LI r4, pw_blocked
+    LI r3, 1
+    SW r3, [r4]
+    LI r4, pw_lenient         ; al lanzar un programa se sigue: un nombre solo
+    LW r3, [r4]               ; todavia se busca en la raiz
+    CMPI r3, 0
+    JEQ pw_bad
 pw_next:
     LB r2, [r9]
     CMPI r2, '/'
@@ -4961,6 +5381,14 @@ pw_enter:
     LB r3, [r0+D_KIND]
     CMPI r3, 1
     JNE pw_bad
+    PUSH r0                   ; por una carpeta privada de otro no se pasa
+    MOV r1, r0
+    LI r2, 0
+    CALL entry_may
+    MOV r3, r0
+    POP r0
+    CMPI r3, 0
+    JEQ pw_bad
     MOV r1, r0
     CALL entry_id
     MOV r10, r0
@@ -5311,6 +5739,11 @@ spawn_by_name:
     CALL entry_resolve
     CMPI r0, 0
     JNE spawn_fail
+    MOV r1, r10               ; un archivo privado de otro no se lanza
+    LI r2, 0
+    CALL entry_may
+    CMPI r0, 0
+    JEQ spawn_fail
     MOV r9, r10               ; r9 = entrada de directorio
     LW r2, [r9+D_SIZE]
     CMPI r2, 1
@@ -5402,6 +5835,7 @@ spawn_init:
     SW r1, [r10+P_EOF]
     SW r1, [r10+P_PUTS]
     SW r1, [r10+P_CWD]
+    SW r1, [r10+P_UID]
     LI r1, 3
     SW r1, [r10+P_STATUS]     ; modo usuario con interrupciones
     LI r1, ST_READY
@@ -5603,6 +6037,10 @@ fs_meta:    .word 0           ; sectores de tabla, directorio y fechas
 fs_data:    .word 0           ; primer sector de datos
 fs_dates:   .word 0           ; 1 si el disco guarda fechas (formato 3)
 fs_dirty:   .word 0           ; 1 si la tabla cambio en memoria y falta escribirla
+cur_uid:    .word 0           ; el usuario de la llamada en curso (0 mientras arranca)
+pw_blocked: .word 0           ; path_walk: 1 si la ruta salia de una carpeta en la que el usuario no puede estar
+pw_lenient: .word 0           ; 1 mientras se busca un programa a lanzar: eso no corta el recorrido
+rm_mine:    .word 0           ; SYS_RMTREE: 1 si la carpeta que se borra es del que la borra
 
 name_idle:  .asciz "idle"
 name_sh:    .asciz "sh"

@@ -117,7 +117,9 @@ function entries(disk) {
     if (disk[at + 28] !== 1) continue;
     out.push({
       at, id: i + 1, name: entryName(disk, at), size: v.getInt32(at + 20, true), first: v.getInt32(at + 24, true),
-      dir: disk[at + 29] === 1, parent: disk[at + 30], locked: disk[at + 31] === 1,
+      dir: disk[at + 29] === 1, parent: disk[at + 30],
+      // El byte de marcas: bit 0 solo lectura, bits 1 a 3 el usuario dueño, bit 4 privado, bit 5 compartido.
+      flags: disk[at + 31], locked: (disk[at + 31] & 1) === 1, user: (disk[at + 31] >> 1) & 7,
       // Otro nombre de la entrada con ese número (-1 si el número no sirve: un disco dañado).
       link: disk[at + 29] === 2 ? (v.getInt32(at + 20, true) > 0 ? v.getInt32(at + 20, true) : -1) : 0,
       date: dates ? Math.max(0, v.getInt32(dates * SECTOR_SIZE + 4 * i, true)) : 0,
@@ -209,11 +211,14 @@ export function list(disk, path = '') {
   const all = entries(disk);
   return all.filter((x) => x.parent === parent)
     .map((e) => {
-      const { size, dir, locked, date, id } = owner(all, e) ?? { size: 0 };
+      const { size, dir, locked, date, id, user, flags } = owner(all, e) ?? { size: 0 };
       const { name } = e;
       const item = dir ? { name, size, dir } : locked ? { name, size, locked } : { name, size };
       const count = dir || !id ? 1 : 1 + all.filter((x) => x.link === id).length;
       if (count > 1) item.names = count;
+      if (user) item.user = user;
+      if (flags & 16) item.private = true;
+      if (flags & 32) item.shared = true;
       if (date) item.date = date;
       return item;
     });
@@ -322,7 +327,26 @@ export function isLocked(disk, path) {
 export function protect(disk, path, on = true) {
   const e = findFile(disk, path);
   if (!e || e.dir) return false;
-  disk[e.at + 31] = on ? 1 : 0;
+  disk[e.at + 31] = (disk[e.at + 31] & 0xfe) | (on ? 1 : 0);
+  return true;
+}
+
+// De quién es un archivo o una carpeta: { user, mode } con el número de
+// usuario (0 el sistema) y 'comun', 'privado' o 'compartido'; null si no existe.
+export function ownerOf(disk, path) {
+  const e = find(disk, path);
+  const f = e && (e.dir ? e : findFile(disk, path));
+  if (!f) return null;
+  return { user: f.user, mode: f.flags & 16 ? 'privado' : f.flags & 32 ? 'compartido' : 'comun' };
+}
+
+// Le cambia el dueño (0 a 7). Lo que se escribe desde afuera de la máquina
+// no pasa por los permisos: esto es para armar discos.
+export function setOwner(disk, path, user) {
+  const e = find(disk, path);
+  const f = e && (e.dir ? e : findFile(disk, path));
+  if (!f || !(user >= 0 && user <= 7)) return false;
+  disk[f.at + 31] = (disk[f.at + 31] & 0xf1) | (user << 1);
   return true;
 }
 
@@ -344,7 +368,7 @@ export function remove(disk, name, { force = false } = {}) {
     v.setInt32(heir.at + 20, e.size, true);
     v.setInt32(heir.at + 24, e.first, true);
     disk[heir.at + 29] = 0;
-    disk[heir.at + 31] = e.locked ? 1 : 0;
+    disk[heir.at + 31] = e.flags;
     stamp(disk, heir.at, e.date);
     for (const x of rest) v.setInt32(x.at + 20, heir.id, true);
   } else if (!e.dir && !e.link) {
@@ -416,7 +440,7 @@ export function upgrade(disk) {
   if (after.length !== before.length) throw new Error('la conversión cambió el directorio');
   before.forEach((e, i) => {
     const n = after[i];
-    if (n.id !== e.id || n.name !== e.name || n.size !== e.size || n.dir !== e.dir || n.parent !== e.parent || n.locked !== e.locked || n.link !== e.link) {
+    if (n.id !== e.id || n.name !== e.name || n.size !== e.size || n.dir !== e.dir || n.parent !== e.parent || n.flags !== e.flags || n.link !== e.link) {
       throw new Error('la conversión cambió el directorio');
     }
     if (e.dir || e.link) return;
@@ -465,6 +489,6 @@ export function write(disk, path, bytes, { force = false, date = 0 } = {}) {
   v.setInt32(at + 24, need ? sectors[0] : 0, true);
   disk[at + 28] = 1;
   disk[at + 30] = parent;
-  if (old?.locked) disk[at + 31] = 1;
+  if (old?.flags) disk[at + 31] = old.flags; // la marca, el dueño y el permiso son del archivo
   stamp(disk, at, date);
 }

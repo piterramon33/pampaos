@@ -1,0 +1,37 @@
+// dueno ARCHIVO [USUARIO]: dice de quien es un archivo o una carpeta, o se lo
+// da a otro usuario. El dueno es quien lo creo; cambiarlo es cosa del sistema.
+// Muestra dueno_de() y cambiar_dueno().
+//   dueno nota
+//   dueno nota ana
+
+#usar usuarios
+
+func principal(args) {
+  var u;
+  var ruta[16];
+  var i = 0;
+  var n = 0;
+  mientras (byte(args, i) != 0 && byte(args, i) != ' ' && n < 63) {
+    ponerbyte(ruta, n, byte(args, i));
+    n = n + 1;
+    i = i + 1;
+  }
+  ponerbyte(ruta, n, 0);
+  mientras (byte(args, i) == ' ') { i = i + 1; }
+  si (n == 0) {
+    escribir("uso: dueno ARCHIVO [USUARIO]\n");
+    devolver;
+  }
+  si (byte(args, i) != 0) {
+    u = u_numero(args + i);
+    si (u < 0) {
+      escribir("dueno: no existe ese usuario\n");
+      devolver;
+    }
+    si (cambiar_dueno(ruta, u) < 0) {
+      escribir("dueno: no se pudo (no existe, o no sos el sistema)\n");
+    }
+    devolver;
+  }
+  si (u_mostrar(ruta) < 0) { escribir("dueno: no existe\n"); }
+}

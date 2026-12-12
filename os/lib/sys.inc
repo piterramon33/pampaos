@@ -96,5 +96,12 @@
                       ; Lo que se escribe por un nombre se lee por el otro, y la marca de solo lectura y la fecha son del archivo.
                       ; SYS_UNLINK saca un nombre: el contenido se va con el ultimo. Cada nombre ocupa una entrada del directorio
 .equ SYS_NLINK, 55    ; r1 = ruta: cuantos nombres tiene ese archivo (1 si no se le dio otro, y 1 para una carpeta), o -1
+.equ SYS_GETUID, 56   ; devuelve el usuario del proceso: un numero de 0 a 7; el 0 es el sistema, que puede todo
+.equ SYS_SETUID, 57   ; r1 = usuario: el proceso (y los que lance) pasan a serlo. Solo el sistema, y no hay vuelta; 0 o -1
+.equ SYS_CHOWN, 58    ; r1 = ruta, r2 = usuario: le cambia el dueno a un archivo o una carpeta. Solo el sistema; 0 o -1
+.equ SYS_CHMOD, 59    ; r1 = ruta, r2 = 0 comun (los demas leen y no cambian), 1 privado (los demas ni leen ni entran),
+                      ; 2 compartido (los demas tambien cambian), o -1 para preguntar: devuelve como quedo, o -1.
+                      ; Lo cambia el dueno o el sistema
+.equ SYS_OWNER, 60    ; r1 = ruta: devuelve el dueno, mas 8 si es privado o 16 si es compartido; o -1
 .equ SYS_RMTREE, 49   ; r1 = ruta: borra una carpeta con todo lo que tiene adentro (o un archivo, como SYS_UNLINK); 0 o -1.
                       ; No borra nada si adentro hay un archivo abierto o un proceso parado; la raiz no se puede nombrar

@@ -22,6 +22,23 @@
 .equ VAR_SIZE, 64
 
 start:
+    LB r2, [r1]               ; "sh NOMBRE" es una shell dentro de otra (la lanza
+    CMPI r2, 0                ; como): NOMBRE va en el indicador y salir la termina
+    JEQ first
+    LI r3, who
+    LI r4, 15
+who_copy:
+    LB r2, [r1]
+    CMPI r2, 0
+    JEQ prompt
+    SB r2, [r3]
+    ADDI r1, r1, 1
+    ADDI r3, r3, 1
+    ADDI r4, r4, -1
+    CMPI r4, 0
+    JNE who_copy
+    JMP prompt
+first:
     LI r1, s_welcome
     CALL u_puts
 
@@ -43,8 +60,18 @@ prompt:
     LI r1, ' '
     CALL u_putc
 prompt_root:
+    LI r1, who
+    LB r2, [r1]
+    CMPI r2, 0
+    JEQ prompt_plain
+    CALL u_puts
+    LI r1, s_gt
+    CALL u_puts
+    JMP prompt_read
+prompt_plain:
     LI r1, s_prompt
     CALL u_puts
+prompt_read:
     LI r8, linebuf            ; r8 = inicio de la linea
     LI r9, 0                  ; r9 = largo
     LI r11, 0                 ; r11 = 1 si alguna tecla ya no entro
@@ -181,6 +208,11 @@ find_bar:
     CALL u_strcmp
     CMPI r0, 0
     JEQ do_correr
+    MOV r1, r8
+    LI r2, c_salir
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ do_salir
 
     ; No es un comando interno: se busca en el disco un programa con ese
     ; nombre y se ejecuta en primer plano con el resto de la linea.
@@ -997,6 +1029,25 @@ do_bg:
     CALL u_puts
     JMP prompt
 
+do_salir:
+    LI r1, who
+    LB r2, [r1]
+    CMPI r2, 0
+    JEQ salir_no
+    LI r4, script_fd          ; si la orden vino de un guion, se lo cierra
+    LW r1, [r4]
+    CMPI r1, 0
+    JLT salir_go
+    LI r0, SYS_CLOSE
+    SYSCALL
+salir_go:
+    LI r0, SYS_EXIT
+    SYSCALL
+salir_no:
+    LI r1, s_salir_no
+    CALL u_puts
+    JMP prompt
+
 do_cd:
     MOV r1, r10               ; cd solo vuelve a la raiz
     LB r2, [r1]
@@ -1035,6 +1086,9 @@ c_matar:  .asciz "matar"
 c_cd:     .asciz "cd"
 c_vars:   .asciz "vars"
 c_correr: .asciz "correr"
+c_salir:  .asciz "salir"
+s_gt:     .asciz "> "
+s_salir_no: .asciz "salir: esta es la primera shell, no hay adonde volver\n"
 s_in_cmd:  .asciz "cat "
 s_out_cmd: .asciz "guardar -s "
 s_app_cmd: .asciz "guardar -a "
@@ -1075,6 +1129,7 @@ s_help:
     .ascii "  cd CARPETA  entra a una carpeta (cd .. sube, cd solo vuelve a la raiz)\n"
     .ascii "  vars        muestra las variables\n"
     .ascii "  correr ARCHIVO   ejecuta los renglones de un archivo (# es un comentario)\n"
+    .ascii "  salir       termina una shell abierta con como\n"
     .ascii "Cualquier otra palabra ejecuta el programa del disco con ese nombre:\n"
     .ascii "  ls [CARPETA]       archivos y carpetas de donde estas\n"
     .ascii "  cat ARCHIVO        muestra un archivo\n"
@@ -1087,6 +1142,10 @@ s_help:
     .ascii "  fecha [ARCHIVO]    la fecha y la hora, o cuando cambio ese archivo\n"
     .ascii "  ln ARCHIVO NOMBRE  le da otro nombre al mismo archivo (no es una copia)\n"
     .ascii "Donde va un archivo puede ir una ruta: cat docs/nota, cp nota /docs/copia\n"
+    .ascii "  usuario [NOMBRE]   crea un usuario, o los muestra;  quien  dice cual sos\n"
+    .ascii "  como USUARIO [ORDEN]   abre una shell de ese usuario, o corre esa orden\n"
+    .ascii "  dueno ARCHIVO [USUARIO]   de quien es, o se lo da a otro (solo el sistema)\n"
+    .ascii "  permiso ARCHIVO comun|privado|compartido   que pueden hacerle los demas\n"
     .ascii "  df                 espacio libre en el disco\n"
     .ascii "  hola, contar, primos, crash, bucle\n"
     .ascii "Escritos en Pampa, el lenguaje de PampaOS:\n"
@@ -1122,6 +1181,7 @@ s_help:
 linebuf: .space 64
 expbuf:  .space 64            ; la linea con las variables pegadas
 cwdbuf:  .space 64
+who:     .space 16
 in_name:  .space 64           ; el archivo de "<" y el de ">"
 out_name: .space 64
 in_cmd:   .space 72           ; "cat ARCHIVO" y "guardar -s ARCHIVO"

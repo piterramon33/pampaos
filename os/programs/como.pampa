@@ -1,0 +1,59 @@
+// como USUARIO [ORDEN]: corre ORDEN con ese usuario, o sin orden abre una
+// shell de ese usuario (su nombre va en el indicador, y salir vuelve). Solo
+// el sistema puede cambiar de usuario, y el cambio no tiene vuelta: vale para
+// este programa y para lo que lance. Muestra ser_usuario().
+//   usuario ana
+//   como ana escribir nota hola
+//   como ana
+//   salir
+
+#usar usuarios
+
+func principal(args) {
+  var quien[4];
+  var nombre[4];
+  var programa[16];
+  var i = 0;
+  var n = 0;
+  var u;
+  var p;
+  mientras (byte(args, i) != 0 && byte(args, i) != ' ' && n < 15) {
+    ponerbyte(quien, n, byte(args, i));
+    n = n + 1;
+    i = i + 1;
+  }
+  ponerbyte(quien, n, 0);
+  si (n == 0 || (byte(args, i) != 0 && byte(args, i) != ' ')) {
+    escribir("uso: como USUARIO [ORDEN]\n");
+    devolver;
+  }
+  u = u_numero(quien);
+  si (u < 0) {
+    escribir("como: no existe ese usuario (se crean con: usuario NOMBRE)\n");
+    devolver;
+  }
+  si (ser_usuario(u) < 0) {
+    escribir("como: solo el sistema cambia de usuario\n");
+    devolver;
+  }
+  mientras (byte(args, i) == ' ') { i = i + 1; }
+  si (byte(args, i) == 0) {
+    u_nombre(u, nombre);
+    p = ejecutar("sh", nombre);
+  } sino {
+    n = 0;
+    mientras (byte(args, i) != 0 && byte(args, i) != ' ' && n < 63) {
+      ponerbyte(programa, n, byte(args, i));
+      n = n + 1;
+      i = i + 1;
+    }
+    ponerbyte(programa, n, 0);
+    mientras (byte(args, i) == ' ') { i = i + 1; }
+    p = ejecutar(programa, args + i);
+  }
+  si (p < 0) {
+    escribir("como: no existe ese programa\n");
+    devolver;
+  }
+  esperar(p);
+}

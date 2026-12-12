@@ -17,11 +17,11 @@ export const PROGRAMS = [
 ];
 
 // Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
-export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador', 'resumen', 'cifra', 'cadena', 'tero', 'guardar', 'parche', 'cola', 'cortar', 'fecha'];
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador', 'resumen', 'cifra', 'cadena', 'tero', 'guardar', 'parche', 'cola', 'cortar', 'fecha', 'usuario', 'quien', 'como', 'dueno', 'permiso'];
 
 // Partes en Pampa que comparten varios programas (os/lib/NOMBRE.pampa). Un
 // programa las trae con un renglon "#usar NOMBRE".
-export const PAMPA_LIBS = ['h64', 'motor'];
+export const PAMPA_LIBS = ['h64', 'motor', 'usuarios'];
 
 // El sitio de ejemplo que viene en el disco (os/sitio/): lo entrega `servidor`.
 export const SITE = ['index.htm', 'red.htm', 'pampa.htm'];
