@@ -176,7 +176,7 @@
 .equ D_SIZE,    20
 .equ D_FIRST,   24
 .equ D_USED,    28            ; un byte: 1 = en uso
-.equ D_KIND,    29            ; un byte: 0 archivo, 1 carpeta
+.equ D_KIND,    29            ; un byte: 0 archivo, 1 carpeta, 2 otro nombre de un archivo (D_SIZE dice cual: su numero de entrada + 1)
 .equ D_PARENT,  30            ; un byte: la carpeta donde esta (0 la raiz, o numero de entrada + 1)
 .equ D_LOCK,    31            ; un byte: 1 = de solo lectura (solo archivos)
 .equ PATH_MAX,  64            ; una ruta, con el 0 final
@@ -558,6 +558,10 @@ sys_entry:
     JEQ sys_fdate
     CMPI r0, SYS_DATESTR
     JEQ sys_datestr
+    CMPI r0, SYS_LINK
+    JEQ sys_link
+    CMPI r0, SYS_NLINK
+    JEQ sys_nlink
 sys_err:
     LI r0, -1
     JMP sys_ret
@@ -1743,6 +1747,9 @@ open_lookup:
     MOV r10, r0               ; r10 = entrada de directorio, o 0
     CMPI r10, 0
     JEQ open_kind_ok
+    CALL entry_resolve        ; si es otro nombre de un archivo, se abre el archivo
+    CMPI r0, 0
+    JNE sys_err
     LB r6, [r10+D_KIND]       ; una carpeta no se abre como archivo
     CMPI r6, 0
     JNE sys_err
@@ -2219,23 +2226,17 @@ unlink_cwd_next:
     CMPI r5, 0
     JNE unlink_cwd
 unlink_file:
-    LB r3, [r10+D_KIND]       ; un archivo de solo lectura no se borra
-    CMPI r3, 0                ; (en una carpeta ese byte no cuenta)
-    JNE unlink_go
-    LB r3, [r10+D_LOCK]
-    CMPI r3, 1
-    JEQ sys_err
-unlink_go:
-    MOV r1, r10
-    CALL entry_open
+    MOV r1, r10               ; a un archivo de solo lectura no se le saca ningun
+    CALL entry_locked         ; nombre (en una carpeta ese byte no cuenta)
     CMPI r0, 0
     JNE sys_err
-    LW r1, [r10+D_FIRST]
-    CALL fs_free_chain
+unlink_go:
+    MOV r1, r10               ; ni a uno abierto, por el nombre que sea
+    CALL entry_in_use
+    CMPI r0, 0
+    JNE sys_err
     MOV r1, r10
-    CALL date_clear
-    LI r2, D_ENTRY
-    CALL memzero
+    CALL entry_release
     CALL fs_flush
     JMP sys_ok
 
@@ -2310,15 +2311,12 @@ rmtree_busy:
     LB r6, [r4]
     CMPI r6, 0
     JEQ rmtree_busy_next
-    LB r6, [r11+D_KIND]       ; ni ser un archivo de solo lectura
-    CMPI r6, 0
-    JNE rmtree_unlocked
-    LB r6, [r11+D_LOCK]
-    CMPI r6, 1
-    JEQ sys_err
-rmtree_unlocked:
+    MOV r1, r11               ; ni ser (un nombre de) un archivo de solo lectura
+    CALL entry_locked
+    CMPI r0, 0
+    JNE sys_err
     MOV r1, r11
-    CALL entry_open
+    CALL entry_in_use
     CMPI r0, 0
     JNE sys_err
 rmtree_busy_next:
@@ -2358,12 +2356,8 @@ rmtree_del:
     LB r6, [r4]
     CMPI r6, 0
     JEQ rmtree_del_next
-    LW r1, [r11+D_FIRST]
-    CALL fs_free_chain
-    MOV r1, r11
-    CALL date_clear
-    LI r2, D_ENTRY
-    CALL memzero
+    MOV r1, r11               ; si el archivo tiene un nombre fuera de la carpeta,
+    CALL entry_release        ; el contenido queda con ese
 rmtree_del_next:
     ADDI r11, r11, D_ENTRY
     ADDI r12, r12, 1
@@ -2373,6 +2367,259 @@ rmtree_del_next:
     JLT rmtree_del
     CALL fs_flush
     JMP sys_ok
+
+; Nombres. Un archivo puede tener mas de un nombre (SYS_LINK). Una sola
+; entrada es la duena: tiene el tamano, el primer sector, la marca y la
+; fecha. Cada nombre mas es una entrada de tipo 2 que en D_SIZE lleva el
+; numero de la duena (+ 1), con D_FIRST en 0. Cual es la duena no se nota
+; desde afuera: al borrarla, otro nombre hereda todo (entry_release).
+
+; entry_resolve: r10 = entrada -> si es otro nombre de un archivo, r10 pasa a
+; ser la del archivo. r0 = 0, o -1 si el enlace esta roto (apunta afuera del
+; directorio, a una entrada libre o a algo que no es un archivo: un disco
+; danado); ahi r10 no cambia. Usa r0, r4 y r5.
+entry_resolve:
+    LI r0, 0
+    LB r4, [r10+D_KIND]
+    CMPI r4, 2
+    JNE entry_resolve_ret
+    LI r0, -1
+    LW r4, [r10+D_SIZE]
+    CMPI r4, 1
+    JLT entry_resolve_ret
+    LI r5, fs_entries
+    LW r5, [r5]
+    CMP r4, r5
+    JGT entry_resolve_ret
+    ADDI r4, r4, -1
+    LI r5, D_ENTRY
+    MUL r4, r4, r5
+    LI r5, dir_cache
+    ADD r4, r4, r5
+    LB r5, [r4+D_USED]
+    CMPI r5, 1
+    JNE entry_resolve_ret
+    LB r5, [r4+D_KIND]
+    CMPI r5, 0
+    JNE entry_resolve_ret
+    MOV r10, r4
+    LI r0, 0
+entry_resolve_ret:
+    RET
+
+; entry_locked: r1 = entrada -> r0 = 1 si es un archivo de solo lectura, o un
+; nombre de uno. Usa r0, r4 y r5.
+entry_locked:
+    PUSH r10
+    MOV r10, r1
+    CALL entry_resolve
+    LI r0, 0
+    LB r4, [r10+D_KIND]
+    CMPI r4, 0
+    JNE entry_locked_ret
+    LB r4, [r10+D_LOCK]
+    CMPI r4, 1
+    JNE entry_locked_ret
+    LI r0, 1
+entry_locked_ret:
+    POP r10
+    RET
+
+; entry_in_use: r1 = entrada -> r0 = 1 si el archivo que nombra esta abierto.
+; Usa r0, r1, r4 a r6.
+entry_in_use:
+    PUSH r10
+    MOV r10, r1
+    CALL entry_resolve
+    MOV r1, r10
+    CALL entry_open
+    POP r10
+    RET
+
+; entry_release: r1 = entrada que se va (ya se miro que se puede). Una
+; carpeta o un nombre de mas solo dejan libre la entrada. Un archivo con
+; otros nombres le pasa el contenido, la marca y la fecha al primero de
+; ellos, y los demas pasan a nombrar a ese. Si no tiene otro, sus sectores
+; vuelven al disco. No escribe en el disco. Usa r0 a r7.
+entry_release:
+    PUSH r9
+    PUSH r10
+    PUSH r11
+    MOV r9, r1
+    LB r4, [r9+D_KIND]
+    CMPI r4, 1
+    JEQ release_clear
+    CMPI r4, 2
+    JEQ release_clear
+    MOV r1, r9
+    CALL entry_id
+    MOV r11, r0               ; r11 = el numero del que se va
+    LI r10, 0                 ; r10 = el nombre que hereda, r7 = su numero
+    LI r7, 0
+    LI r4, dir_cache
+    LI r5, fs_entries
+    LW r5, [r5]
+release_scan:
+    LB r6, [r4+D_USED]
+    CMPI r6, 1
+    JNE release_next
+    LB r6, [r4+D_KIND]
+    CMPI r6, 2
+    JNE release_next
+    LW r6, [r4+D_SIZE]
+    CMP r6, r11
+    JNE release_next
+    CMPI r10, 0
+    JNE release_repoint
+    MOV r10, r4
+    LI r7, dir_cache
+    SUB r7, r4, r7
+    LI r6, 5
+    SHR r7, r7, r6
+    ADDI r7, r7, 1
+    JMP release_next
+release_repoint:
+    SW r7, [r4+D_SIZE]
+release_next:
+    ADDI r4, r4, D_ENTRY
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE release_scan
+    CMPI r10, 0
+    JEQ release_free
+    LW r6, [r9+D_SIZE]
+    SW r6, [r10+D_SIZE]
+    LW r6, [r9+D_FIRST]
+    SW r6, [r10+D_FIRST]
+    LB r6, [r9+D_LOCK]
+    SB r6, [r10+D_LOCK]
+    LI r6, 0
+    SB r6, [r10+D_KIND]
+    CALL date_slot            ; y la fecha, si el disco las guarda
+    CMPI r4, 0
+    JEQ release_clear
+    MOV r7, r4
+    MOV r10, r9
+    CALL date_slot
+    LW r6, [r4]
+    SW r6, [r7]
+    JMP release_clear
+release_free:
+    LW r1, [r9+D_FIRST]
+    CALL fs_free_chain
+release_clear:
+    MOV r1, r9
+    CALL date_clear
+    MOV r1, r9
+    LI r2, D_ENTRY
+    CALL memzero
+    POP r11
+    POP r10
+    POP r9
+    RET
+
+; link: r1 = ruta de un archivo, r2 = ruta nueva -> el archivo pasa a tener
+; tambien ese nombre. No sirve para carpetas.
+sys_link:
+    MOV r9, r2
+    CALL path_leaf
+    CMPI r0, 0
+    JNE sys_err
+    LI r1, namebuf
+    CALL fs_lookup
+    MOV r10, r0
+    CMPI r10, 0
+    JEQ sys_err
+    CALL entry_resolve        ; un nombre de un nombre es un nombre del archivo
+    CMPI r0, 0
+    JNE sys_err
+    LB r3, [r10+D_KIND]
+    CMPI r3, 0
+    JNE sys_err
+    MOV r11, r10              ; r11 = el archivo
+    MOV r1, r9
+    CALL path_leaf            ; namebuf = nombre nuevo, lk_parent = su carpeta
+    CMPI r0, 0
+    JNE sys_err
+    LI r1, namebuf
+    CALL fs_lookup
+    CMPI r0, 0
+    JNE sys_err               ; ya hay algo con ese nombre
+    LI r10, dir_cache
+    LI r5, fs_entries
+    LW r5, [r5]
+link_find:
+    LB r6, [r10+D_USED]
+    CMPI r6, 1
+    JNE link_new
+    ADDI r10, r10, D_ENTRY
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE link_find
+    JMP sys_err               ; directorio lleno
+link_new:
+    MOV r1, r10
+    LI r2, D_ENTRY
+    CALL memzero
+    LI r1, namebuf
+    MOV r2, r10
+    LI r3, NAME_MAX-1
+    CALL strncpy
+    LI r3, 1
+    SB r3, [r10+D_USED]
+    LI r3, 2
+    SB r3, [r10+D_KIND]
+    LI r3, lk_parent
+    LW r3, [r3]
+    SB r3, [r10+D_PARENT]
+    MOV r1, r11
+    CALL entry_id
+    SW r0, [r10+D_SIZE]
+    MOV r1, r10
+    CALL date_clear
+    CALL fs_flush
+    JMP sys_ok
+
+; nlink: r1 = ruta -> cuantos nombres tiene ese archivo (1 para una carpeta)
+sys_nlink:
+    CALL path_leaf
+    CMPI r0, 0
+    JNE sys_err
+    LI r1, namebuf
+    CALL fs_lookup
+    MOV r10, r0
+    CMPI r10, 0
+    JEQ sys_err
+    CALL entry_resolve
+    LI r9, 1
+    LB r3, [r10+D_KIND]
+    CMPI r3, 0
+    JNE nlink_done
+    MOV r1, r10
+    CALL entry_id
+    MOV r11, r0
+    LI r4, dir_cache
+    LI r5, fs_entries
+    LW r5, [r5]
+nlink_scan:
+    LB r6, [r4+D_USED]
+    CMPI r6, 1
+    JNE nlink_next
+    LB r6, [r4+D_KIND]
+    CMPI r6, 2
+    JNE nlink_next
+    LW r6, [r4+D_SIZE]
+    CMP r6, r11
+    JNE nlink_next
+    ADDI r9, r9, 1
+nlink_next:
+    ADDI r4, r4, D_ENTRY
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE nlink_scan
+nlink_done:
+    MOV r0, r9
+    JMP sys_ret
 
 ; Fechas. Un disco de formato 3 guarda, despues del directorio, un sector con
 ; una palabra por entrada: los segundos desde 1970 (hora local) de la ultima
@@ -2462,6 +2709,7 @@ sys_fdate:
     CMPI r0, 0
     JEQ sys_err
     MOV r10, r0
+    CALL entry_resolve        ; la fecha es del archivo
     CALL date_slot
     CMPI r4, 0
     JEQ sys_ok
@@ -2592,15 +2840,12 @@ sys_rename:
     MOV r10, r0               ; r10 = el archivo que cambia de nombre
     CMPI r10, 0
     JEQ sys_err
-    LB r3, [r10+D_KIND]       ; un archivo de solo lectura se queda con su nombre
-    CMPI r3, 0
-    JNE rename_unlocked
-    LB r3, [r10+D_LOCK]
-    CMPI r3, 1
-    JEQ sys_err
-rename_unlocked:
+    MOV r1, r10               ; un archivo de solo lectura se queda con sus nombres
+    CALL entry_locked
+    CMPI r0, 0
+    JNE sys_err
     MOV r1, r10
-    CALL entry_open
+    CALL entry_in_use
     CMPI r0, 0
     JNE sys_err
     MOV r1, r9
@@ -2612,6 +2857,18 @@ rename_unlocked:
     MOV r11, r0               ; r11 = el que ya tiene ese nombre, o 0
     CMP r11, r10
     JEQ sys_ok
+    CMPI r11, 0
+    JEQ rename_other
+    PUSH r10                  ; dos nombres del mismo archivo: no hay nada que
+    CALL entry_resolve        ; reemplazar, y quedan los dos
+    MOV r12, r10
+    MOV r10, r11
+    CALL entry_resolve
+    MOV r13, r10
+    POP r10
+    CMP r12, r13
+    JEQ sys_ok
+rename_other:
     LB r3, [r10+D_KIND]       ; una carpeta solo cambia de nombre: no se muda
     CMPI r3, 1                ; a otra ni reemplaza nada
     JNE rename_file
@@ -2628,19 +2885,16 @@ rename_file:
     LB r3, [r11+D_KIND]       ; y nada reemplaza a una carpeta
     CMPI r3, 1
     JEQ sys_err
-    LB r3, [r11+D_LOCK]       ; ni a un archivo de solo lectura
-    CMPI r3, 1
-    JEQ sys_err
-    MOV r1, r11
-    CALL entry_open
+    MOV r1, r11               ; ni a (un nombre de) un archivo de solo lectura
+    CALL entry_locked
     CMPI r0, 0
     JNE sys_err
-    LW r1, [r11+D_FIRST]
-    CALL fs_free_chain
     MOV r1, r11
-    CALL date_clear
-    LI r2, D_ENTRY
-    CALL memzero
+    CALL entry_in_use
+    CMPI r0, 0
+    JNE sys_err
+    MOV r1, r11
+    CALL entry_release
 rename_set:
     MOV r1, r10
     LI r2, NAME_MAX
@@ -2670,6 +2924,9 @@ sys_protect:
     MOV r10, r0
     CMPI r10, 0
     JEQ sys_err
+    CALL entry_resolve        ; la marca es del archivo, se lo nombre como sea
+    CMPI r0, 0
+    JNE sys_err
     LB r3, [r10+D_KIND]
     CMPI r3, 0
     JNE sys_err
@@ -2867,8 +3124,30 @@ readdir_copy:
     ADDI r5, r5, -1
     CMPI r5, 0
     JNE readdir_copy
-    LB r0, [r7+D_KIND]        ; 1 un archivo, 2 una carpeta
-    ADDI r0, r0, 1
+    LB r5, [r7+D_KIND]        ; 1 un archivo, 2 una carpeta
+    CMPI r5, 2
+    JEQ readdir_link
+    ADDI r0, r5, 1
+    JMP sys_ret
+readdir_link:
+    MOV r9, r0                ; otro nombre de un archivo se ve como un archivo,
+    MOV r10, r7               ; con el tamano del archivo (0 si el enlace esta roto)
+    CALL entry_resolve
+    LI r6, 0
+    CMPI r0, 0
+    JNE readdir_link_size
+    LW r6, [r10+D_SIZE]
+readdir_link_size:
+    ADDI r9, r9, -4
+    LI r5, 8
+    SB r6, [r9]
+    SHR r6, r6, r5
+    SB r6, [r9+1]
+    SHR r6, r6, r5
+    SB r6, [r9+2]
+    SHR r6, r6, r5
+    SB r6, [r9+3]
+    LI r0, 1
     JMP sys_ret
 
 ; diskfree: devuelve la cantidad de sectores libres
@@ -4809,7 +5088,11 @@ spawn_by_name:
     CALL fs_lookup
     CMPI r0, 0
     JEQ spawn_fail
-    MOV r9, r0                ; r9 = entrada de directorio
+    MOV r10, r0               ; un programa se puede lanzar por cualquiera de sus nombres
+    CALL entry_resolve
+    CMPI r0, 0
+    JNE spawn_fail
+    MOV r9, r10               ; r9 = entrada de directorio
     LW r2, [r9+D_SIZE]
     CMPI r2, 1
     JLT spawn_fail

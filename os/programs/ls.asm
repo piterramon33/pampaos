@@ -63,6 +63,18 @@ bytes:
     LI r1, s_lock
     CALL u_puts
 plain:
+    LI r1, entry              ; y cuantos nombres tiene, si son mas de uno
+    LI r0, SYS_NLINK
+    SYSCALL
+    CMPI r0, 2
+    JLT when
+    MOV r9, r0
+    LI r1, s_sep
+    CALL u_puts
+    MOV r1, r9
+    CALL u_putdec
+    LI r1, s_names
+    CALL u_puts
 when:
     LI r1, entry              ; la fecha, si el disco la guarda y la tiene
     LI r0, SYS_FDATE
@@ -95,6 +107,7 @@ s_bytes:   .asciz " bytes"
 s_lock:    .asciz ", solo lectura"
 s_dir:     .asciz "carpeta"
 s_sep:     .asciz ", "
+s_names:   .asciz " nombres"
 s_missing: .asciz "no existe esa carpeta\n"
     .align 4
 entry:   .space 24

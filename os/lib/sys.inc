@@ -91,5 +91,9 @@
                       ; tiene fecha guardada, o -1 si no existe. La fecha se anota al crearlo, escribirlo o achicarlo; cambiarle
                       ; el nombre o la marca de solo lectura no la toca. Un disco de formato anterior al 3 no guarda fechas
 .equ SYS_DATESTR, 53  ; r1 = una fecha (mayor que 0), r2 = bufer de 17 bytes: deja "AAAA-MM-DD HH:MM" terminado en 0; 0 o -1
+.equ SYS_LINK, 54     ; r1 = ruta de un archivo, r2 = ruta nueva: le da otro nombre al mismo archivo (no a una carpeta); 0 o -1.
+                      ; Lo que se escribe por un nombre se lee por el otro, y la marca de solo lectura y la fecha son del archivo.
+                      ; SYS_UNLINK saca un nombre: el contenido se va con el ultimo. Cada nombre ocupa una entrada del directorio
+.equ SYS_NLINK, 55    ; r1 = ruta: cuantos nombres tiene ese archivo (1 si no se le dio otro, y 1 para una carpeta), o -1
 .equ SYS_RMTREE, 49   ; r1 = ruta: borra una carpeta con todo lo que tiene adentro (o un archivo, como SYS_UNLINK); 0 o -1.
                       ; No borra nada si adentro hay un archivo abierto o un proceso parado; la raiz no se puede nombrar

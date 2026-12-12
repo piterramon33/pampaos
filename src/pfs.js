@@ -10,9 +10,10 @@
 //                   0 = libre, -1 = último de un archivo o reservado,
 //                   otro valor = sector siguiente del mismo archivo
 //   sectores 17-24  directorio: 128 entradas de 32 bytes
-//                   nombre[20] terminado en 0, tamaño, primer sector y tres
-//                   bytes: en uso (1), tipo (0 archivo, 1 carpeta) y la
-//                   carpeta donde está (0 la raíz, o número de entrada + 1)
+//                   nombre[20] terminado en 0, tamaño, primer sector y cuatro
+//                   bytes: en uso (1), tipo (0 archivo, 1 carpeta, 2 otro
+//                   nombre de un archivo), la carpeta donde está (0 la raíz,
+//                   o número de entrada + 1) y la marca de solo lectura
 //   sector 25       fechas: una palabra por entrada del directorio, con los
 //                   segundos desde 1970 (en hora local) de la última vez que
 //                   cambió; 0 = sin fecha
@@ -26,6 +27,12 @@
 // Las carpetas son entradas de la misma tabla: organizan, pero no agregan
 // lugar (siguen siendo 128 entradas en total). Un disco de antes de las
 // carpetas tiene esos dos bytes en 0: todo en la raíz, y sigue sirviendo.
+//
+// Un archivo puede tener más de un nombre. Una entrada es la dueña (tipo 0,
+// con el tamaño, el primer sector, la marca y la fecha) y cada nombre más es
+// una entrada de tipo 2 que en el lugar del tamaño lleva el número de la
+// dueña + 1, con el primer sector en 0. Cuál es la dueña no se nota desde
+// afuera: al borrarla, otro nombre hereda todo. No cambia el formato.
 //
 // Donde va un nombre puede ir una ruta desde la raíz ("docs/nota").
 
@@ -111,6 +118,8 @@ function entries(disk) {
     out.push({
       at, id: i + 1, name: entryName(disk, at), size: v.getInt32(at + 20, true), first: v.getInt32(at + 24, true),
       dir: disk[at + 29] === 1, parent: disk[at + 30], locked: disk[at + 31] === 1,
+      // Otro nombre de la entrada con ese número (-1 si el número no sirve: un disco dañado).
+      link: disk[at + 29] === 2 ? (v.getInt32(at + 20, true) > 0 ? v.getInt32(at + 20, true) : -1) : 0,
       date: dates ? Math.max(0, v.getInt32(dates * SECTOR_SIZE + 4 * i, true)) : 0,
     });
   }
@@ -139,13 +148,57 @@ function find(disk, path) {
   return at ? at.all.find((x) => x.parent === at.parent && x.name === at.name) ?? null : null;
 }
 
+// El archivo que nombra una entrada: ella misma, o la dueña si es otro
+// nombre. null si el enlace está roto (un disco dañado).
+function owner(all, e) {
+  if (!e || !e.link) return e;
+  const o = all.find((x) => x.id === e.link);
+  return o && !o.dir && !o.link ? o : null;
+}
+
+// Como find, pero llega al archivo aunque se lo nombre por otro nombre.
+function findFile(disk, path) {
+  const at = locate(disk, path);
+  if (!at) return null;
+  return owner(at.all, at.all.find((x) => x.parent === at.parent && x.name === at.name) ?? null);
+}
+
+// Cuántos nombres tiene el archivo de esa ruta (1 lo normal), o 0 si no existe.
+export function names(disk, path) {
+  const o = findFile(disk, path);
+  if (!o) return find(disk, path) ? 1 : 0;
+  return o.dir ? 1 : 1 + entries(disk).filter((x) => x.link === o.id).length;
+}
+
+// Le da otro nombre a un archivo. Devuelve false si el archivo no existe o
+// es una carpeta, o si ya hay algo con el nombre nuevo.
+export function link(disk, existing, path) {
+  const o = findFile(disk, existing);
+  if (!o || o.dir) return false;
+  const at = locate(disk, path);
+  if (!at) throw new Error(`no existe la carpeta de "${path}"`);
+  if (!NAME.test(at.name) || at.name === '.' || at.name === '..') throw new Error(`nombre de archivo no admitido: "${path}"`);
+  if (at.all.some((x) => x.parent === at.parent && x.name === at.name)) return false;
+  const slot = freeEntry(disk);
+  if (slot < 0) throw new Error('el directorio está lleno');
+  disk.fill(0, slot, slot + PFS.ENTRY_SIZE);
+  for (let i = 0; i < at.name.length; i++) disk[slot + i] = at.name.charCodeAt(i);
+  view(disk).setInt32(slot + 20, o.id, true);
+  disk[slot + 28] = 1;
+  disk[slot + 29] = 2;
+  disk[slot + 30] = at.parent;
+  stamp(disk, slot, 0);
+  return true;
+}
+
 // Dice si la ruta nombra una carpeta.
 export function isDir(disk, path) {
   return find(disk, path)?.dir === true;
 }
 
 // Lo que hay en una carpeta (sin argumento, la raíz). `date` solo aparece en
-// lo que tiene fecha.
+// lo que tiene fecha y `names` en los archivos con más de un nombre (que se
+// ven igual por cualquiera de ellos).
 export function list(disk, path = '') {
   let parent = 0;
   if (String(path).split('/').some(Boolean)) {
@@ -153,9 +206,14 @@ export function list(disk, path = '') {
     if (!e || !e.dir) return [];
     parent = e.id;
   }
-  return entries(disk).filter((x) => x.parent === parent)
-    .map(({ name, size, dir, locked, date }) => {
+  const all = entries(disk);
+  return all.filter((x) => x.parent === parent)
+    .map((e) => {
+      const { size, dir, locked, date, id } = owner(all, e) ?? { size: 0 };
+      const { name } = e;
       const item = dir ? { name, size, dir } : locked ? { name, size, locked } : { name, size };
+      const count = dir || !id ? 1 : 1 + all.filter((x) => x.link === id).length;
+      if (count > 1) item.names = count;
       if (date) item.date = date;
       return item;
     });
@@ -174,7 +232,7 @@ function stamp(disk, at, date) {
 // existe.
 export function dateOf(disk, path) {
   const e = find(disk, path);
-  return e ? e.date : null;
+  return e ? findFile(disk, path)?.date ?? 0 : null;
 }
 
 // Dónde está la primera entrada libre del directorio, o -1.
@@ -222,7 +280,7 @@ function chain(disk, first, size) {
 }
 
 export function read(disk, name) {
-  const e = find(disk, name);
+  const e = findFile(disk, name);
   if (!e || e.dir) return null;
   return content(disk, e);
 }
@@ -238,27 +296,43 @@ function content(disk, e) {
 
 // Dice si un archivo está marcado de solo lectura.
 export function isLocked(disk, path) {
-  return find(disk, path)?.locked === true;
+  const e = findFile(disk, path);
+  return !!e && !e.dir && e.locked;
 }
 
 // Pone o saca la marca de solo lectura de un archivo. Devuelve false si no
 // existe o es una carpeta.
 export function protect(disk, path, on = true) {
-  const e = find(disk, path);
+  const e = findFile(disk, path);
   if (!e || e.dir) return false;
   disk[e.at + 31] = on ? 1 : 0;
   return true;
 }
 
 // Borra un archivo, o una carpeta vacía. Uno de solo lectura no se borra
-// (salvo con force, que es para reinstalar el sistema).
+// (salvo con force, que es para reinstalar el sistema). Si el archivo tiene
+// otros nombres solo se va este: el contenido queda con los demás.
 export function remove(disk, name, { force = false } = {}) {
   const e = find(disk, name);
   if (!e) return false;
-  if (e.locked && !force) return false;
-  if (e.dir && entries(disk).some((x) => x.parent === e.id)) return false;
+  const all = entries(disk);
+  const file = owner(all, e);
+  if (file && !file.dir && file.locked && !force) return false;
+  if (e.dir && all.some((x) => x.parent === e.id)) return false;
   const v = view(disk);
-  for (const s of chain(disk, e.first, e.size)) v.setInt32(FAT_AT + 4 * s, 0, true);
+  const others = e.dir || e.link ? [] : all.filter((x) => x.link === e.id);
+  if (others.length) {
+    // La dueña se va: el primero de los otros nombres hereda todo.
+    const [heir, ...rest] = others;
+    v.setInt32(heir.at + 20, e.size, true);
+    v.setInt32(heir.at + 24, e.first, true);
+    disk[heir.at + 29] = 0;
+    disk[heir.at + 31] = e.locked ? 1 : 0;
+    stamp(disk, heir.at, e.date);
+    for (const x of rest) v.setInt32(x.at + 20, heir.id, true);
+  } else if (!e.dir && !e.link) {
+    for (const s of chain(disk, e.first, e.size)) v.setInt32(FAT_AT + 4 * s, 0, true);
+  }
   disk.fill(0, e.at, e.at + PFS.ENTRY_SIZE);
   stamp(disk, e.at, 0);
   return true;
@@ -299,7 +373,7 @@ export function upgrade(disk) {
     if (to === undefined) throw new Error('no hay lugar en el disco para agrandar el directorio');
     let owners = 0;
     for (const e of before) {
-      if (e.dir || e.size === 0 || v.getInt32(e.at + 24, true) !== s) continue;
+      if (e.dir || e.link || e.size === 0 || v.getInt32(e.at + 24, true) !== s) continue;
       v.setInt32(e.at + 24, to, true);
       owners++;
     }
@@ -322,10 +396,10 @@ export function upgrade(disk) {
   if (after.length !== before.length) throw new Error('la conversión cambió el directorio');
   before.forEach((e, i) => {
     const n = after[i];
-    if (n.id !== e.id || n.name !== e.name || n.size !== e.size || n.dir !== e.dir || n.parent !== e.parent || n.locked !== e.locked) {
+    if (n.id !== e.id || n.name !== e.name || n.size !== e.size || n.dir !== e.dir || n.parent !== e.parent || n.locked !== e.locked || n.link !== e.link) {
       throw new Error('la conversión cambió el directorio');
     }
-    if (e.dir) return;
+    if (e.dir || e.link) return;
     const a = content(disk, e);
     const b = content(out, n);
     if (a.some((x, k) => x !== b[k])) throw new Error(`la conversión cambió "${e.name}"`);
@@ -336,13 +410,15 @@ export function upgrade(disk) {
 // Crea o reemplaza un archivo. La carpeta de la ruta tiene que existir.
 // Uno de solo lectura no se reemplaza, salvo con force (para reinstalar el
 // sistema): ahí cambia el contenido y la marca queda. `date` es la fecha que
-// le queda al archivo (sin ella, ninguna).
+// le queda al archivo (sin ella, ninguna). Si el nombre era uno de varios de
+// un archivo, se separa: el archivo nuevo es solo de este nombre y los otros
+// siguen con el contenido de antes.
 export function write(disk, path, bytes, { force = false, date = 0 } = {}) {
   const where = locate(disk, path);
   if (!where) throw new Error(`no existe la carpeta de "${path}"`);
   const { name, parent } = where;
   if (!NAME.test(name) || name === '.' || name === '..') throw new Error(`nombre de archivo no admitido: "${path}"`);
-  const old = find(disk, path);
+  const old = find(disk, path) && (findFile(disk, path) ?? { locked: false });
   if (old?.dir) throw new Error(`"${path}" es una carpeta`);
   if (old?.locked && !force) throw new Error(`"${path}" es de solo lectura (la marca se saca con proteger -n)`);
   remove(disk, path, { force });

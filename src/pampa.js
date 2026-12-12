@@ -78,6 +78,8 @@ const SYSCALLS = {
   fecha: [51, 0],
   fecha_de: [52, 1],
   fecha_texto: [53, 2],
+  enlazar: [54, 2],
+  cuantos_nombres: [55, 1],
   milis: [37, 0],
   dormir: [38, 1],
   presentar: [39, 1],
