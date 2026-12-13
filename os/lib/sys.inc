@@ -103,5 +103,10 @@
                       ; 2 compartido (los demas tambien cambian), o -1 para preguntar: devuelve como quedo, o -1.
                       ; Lo cambia el dueno o el sistema
 .equ SYS_OWNER, 60    ; r1 = ruta: devuelve el dueno, mas 8 si es privado o 16 si es compartido; o -1
+.equ SYS_SYMLINK, 61  ; r1 = destino (una ruta, de hasta 63 letras; no hace falta que exista), r2 = ruta nueva: crea un
+                      ; enlace por ruta; 0 o -1. Quien pasa por ese nombre sigue por el destino: sirve para archivos y
+                      ; carpetas, y puede quedar roto. Un destino sin barra adelante sale de la carpeta del enlace.
+                      ; Borrar y renombrar trabajan sobre el enlace; lo demas lo sigue (hasta 8 por llamada)
+.equ SYS_READLINK, 62 ; r1 = ruta de un enlace por ruta, r2 = bufer de 64 bytes: deja el destino y devuelve su largo; o -1
 .equ SYS_RMTREE, 49   ; r1 = ruta: borra una carpeta con todo lo que tiene adentro (o un archivo, como SYS_UNLINK); 0 o -1.
                       ; No borra nada si adentro hay un archivo abierto o un proceso parado; la raiz no se puede nombrar

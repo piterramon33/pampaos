@@ -118,6 +118,8 @@ function entries(disk) {
     out.push({
       at, id: i + 1, name: entryName(disk, at), size: v.getInt32(at + 20, true), first: v.getInt32(at + 24, true),
       dir: disk[at + 29] === 1, parent: disk[at + 30],
+      // Un enlace por ruta: una entrada de tipo 3 cuyo contenido es la ruta de destino.
+      sym: disk[at + 29] === 3,
       // El byte de marcas: bit 0 solo lectura, bits 1 a 3 el usuario dueño, bit 4 privado, bit 5 compartido.
       flags: disk[at + 31], locked: (disk[at + 31] & 1) === 1, user: (disk[at + 31] >> 1) & 7,
       // Otro nombre de la entrada con ese número (-1 si el número no sirve: un disco dañado).
@@ -176,7 +178,7 @@ export function names(disk, path) {
 // es una carpeta, o si ya hay algo con el nombre nuevo.
 export function link(disk, existing, path) {
   const o = findFile(disk, existing);
-  if (!o || o.dir) return false;
+  if (!o || o.dir || o.sym) return false;
   const at = locate(disk, path);
   if (!at) throw new Error(`no existe la carpeta de "${path}"`);
   if (!NAME.test(at.name) || at.name === '.' || at.name === '..') throw new Error(`nombre de archivo no admitido: "${path}"`);
@@ -220,6 +222,7 @@ export function list(disk, path = '') {
       if (flags & 16) item.private = true;
       if (flags & 32) item.shared = true;
       if (date) item.date = date;
+      if (e.sym) item.to = String.fromCharCode(...content(disk, e));
       return item;
     });
 }
@@ -314,6 +317,24 @@ function content(disk, e) {
     out.set(disk.subarray(s * SECTOR_SIZE, s * SECTOR_SIZE + n), i * SECTOR_SIZE);
   });
   return out;
+}
+
+// Crea un enlace por ruta: un nombre que lleva a target (una ruta de hasta 63
+// letras, que no hace falta que exista). Devuelve false si ya hay algo con
+// ese nombre. Acá afuera los enlaces no se siguen: read() de uno da su
+// destino, write() lo reemplaza por un archivo y remove() saca el enlace.
+export function symlink(disk, target, path) {
+  if (!target || target.length > 63 || /[^\x20-\x7e]/.test(target)) throw new Error(`destino de enlace no admitido: "${target}"`);
+  if (find(disk, path)) return false;
+  write(disk, path, Uint8Array.from(target, (c) => c.charCodeAt(0)));
+  disk[find(disk, path).at + 29] = 3;
+  return true;
+}
+
+// El destino de un enlace por ruta, o null si ese nombre no es uno.
+export function readlink(disk, path) {
+  const e = find(disk, path);
+  return e?.sym ? String.fromCharCode(...content(disk, e)) : null;
 }
 
 // Dice si un archivo está marcado de solo lectura.
@@ -440,7 +461,7 @@ export function upgrade(disk) {
   if (after.length !== before.length) throw new Error('la conversión cambió el directorio');
   before.forEach((e, i) => {
     const n = after[i];
-    if (n.id !== e.id || n.name !== e.name || n.size !== e.size || n.dir !== e.dir || n.parent !== e.parent || n.flags !== e.flags || n.link !== e.link) {
+    if (n.id !== e.id || n.name !== e.name || n.size !== e.size || n.dir !== e.dir || n.parent !== e.parent || n.flags !== e.flags || n.sym !== e.sym || n.link !== e.link) {
       throw new Error('la conversión cambió el directorio');
     }
     if (e.dir || e.link) return;
@@ -489,6 +510,6 @@ export function write(disk, path, bytes, { force = false, date = 0 } = {}) {
   v.setInt32(at + 24, need ? sectors[0] : 0, true);
   disk[at + 28] = 1;
   disk[at + 30] = parent;
-  if (old?.flags) disk[at + 31] = old.flags; // la marca, el dueño y el permiso son del archivo
+  if (old?.flags && !old.sym) disk[at + 31] = old.flags; // la marca, el dueño y el permiso son del archivo (de un enlace por ruta no se hereda nada)
   stamp(disk, at, date);
 }

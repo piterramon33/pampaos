@@ -270,8 +270,8 @@ test('un programa se lanza por cualquiera de sus nombres, también por tubería 
   assert.equal(m.run('hi'), HOLA);
   m.run('cd /');
   assert.match(m.run('ln bin loquesea'), /no se pudo/);
-  assert.match(m.run('ln hola'), /^uso: ln ARCHIVO NOMBRE\n$/);
-  assert.match(m.run('ln'), /^uso: ln ARCHIVO NOMBRE\n$/);
+  assert.match(m.run('ln hola'), /^uso: ln ARCHIVO NOMBRE, o ln -s DESTINO NOMBRE\n$/);
+  assert.match(m.run('ln'), /^uso: ln ARCHIVO NOMBRE, o ln -s DESTINO NOMBRE\n$/);
   // Una carpeta con un nombre adentro no está vacía.
   assert.match(m.run('rm bin'), /no se pudo borrar/);
   assert.equal(m.run('rm bin/hi'), '');

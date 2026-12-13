@@ -460,6 +460,12 @@ sys_entry:
     LW r4, [r8+P_UID]         ; de quien es lo que se pide
     LI r5, cur_uid
     SW r4, [r5]
+    LI r4, 0                  ; y todavia no siguio ningun enlace por ruta
+    LI r5, pw_hops
+    SW r4, [r5]
+    LI r4, -1
+    LI r5, pw_start
+    SW r4, [r5]
     CMPI r0, SYS_EXIT
     JEQ sys_exit
     CMPI r0, SYS_PUTC
@@ -572,6 +578,10 @@ sys_entry:
     JEQ sys_link
     CMPI r0, SYS_NLINK
     JEQ sys_nlink
+    CMPI r0, SYS_SYMLINK
+    JEQ sys_symlink
+    CMPI r0, SYS_READLINK
+    JEQ sys_readlink
     CMPI r0, SYS_GETUID
     JEQ sys_getuid
     CMPI r0, SYS_SETUID
@@ -650,7 +660,7 @@ sys_spawn_any:
     LI r4, pw_lenient
     LI r3, 1
     SW r3, [r4]
-    CALL path_leaf
+    CALL path_leaf_nf
     LI r4, pw_lenient
     LI r3, 0
     SW r3, [r4]
@@ -678,6 +688,13 @@ sys_spawn_go:
     JNE sys_err
     JMP sys_spawn_here
 sys_spawn_root:
+    LI r1, namebuf            ; si en la raiz hay un enlace por ruta, seguirlo
+    LI r2, spawn_name         ; cambia el nombre buscado y la marca de carpeta
+    CALL name_copy            ; vedada: se guardan para el segundo intento
+    LI r4, pw_blocked
+    LW r4, [r4]
+    LI r5, spawn_blocked
+    SW r4, [r5]
     LI r4, lk_parent
     LI r3, 0
     SW r3, [r4]
@@ -686,6 +703,15 @@ sys_spawn_root:
     CALL spawn_by_name
     CMPI r0, 0
     JGE sys_spawn_made
+    MOV r9, r0
+    LI r1, spawn_name
+    LI r2, namebuf
+    CALL name_copy
+    LI r4, spawn_blocked
+    LW r4, [r4]
+    LI r5, pw_blocked
+    SW r4, [r5]
+    MOV r0, r9
     LW r3, [r8+P_CWD]
     CMPI r3, 0
     JEQ sys_ret
@@ -2462,7 +2488,7 @@ sys_close:
 
 ; unlink: r1 = nombre. Falla si no existe o si alguien lo tiene abierto.
 sys_unlink:
-    CALL path_leaf
+    CALL path_leaf_nf
     CMPI r0, 0
     JNE sys_err
     LI r1, namebuf
@@ -2531,7 +2557,7 @@ unlink_go:
 ; borra: o se va todo o no se toca nada. La raiz no se puede nombrar (ni "/",
 ; ni "." ni ".." sirven como ultimo nombre de una ruta).
 sys_rmtree:
-    CALL path_leaf
+    CALL path_leaf_nf
     CMPI r0, 0
     JNE sys_err
     LI r1, namebuf
@@ -2805,6 +2831,275 @@ entry_may_remove:
     CALL entry_may
 entry_may_remove_ret:
     RET
+
+; Enlaces por ruta. Una entrada de tipo 3 cuyo contenido (un sector) es una
+; ruta: el destino. Quien pasa por ese nombre sigue por el destino, que
+; puede ser un archivo, una carpeta o nada (un enlace roto). Un destino sin
+; barra adelante se busca desde la carpeta donde esta el enlace. Se siguen
+; hasta LINK_HOPS por llamada, asi un enlace que da vueltas no cuelga nada.
+.equ LINK_HOPS, 8
+
+; name_copy: copia los 24 bytes de un nombre de r1 a r2. Usa r4 y r5.
+name_copy:
+    LI r4, 24
+name_copy_loop:
+    LB r5, [r1]
+    SB r5, [r2]
+    ADDI r1, r1, 1
+    ADDI r2, r2, 1
+    ADDI r4, r4, -1
+    CMPI r4, 0
+    JNE name_copy_loop
+    RET
+
+; link_load: r1 = entrada de un enlace por ruta -> r0 = largo del destino, que
+; queda en lnkbuf terminado en 0; o -1 si la entrada no sirve. Usa r0 a r7.
+link_load:
+    PUSH r9
+    PUSH r10
+    MOV r9, r1
+    LW r10, [r9+D_SIZE]
+    CMPI r10, 1
+    JLT link_load_bad
+    CMPI r10, PATH_MAX-1
+    JGT link_load_bad
+    LW r1, [r9+D_FIRST]
+    CALL sector_ok
+    CMPI r0, 0
+    JEQ link_load_bad
+    LW r1, [r9+D_FIRST]
+    LI r2, lnkbuf
+    CALL disk_read
+    CMPI r0, 0
+    JNE link_load_bad
+    LI r4, lnkbuf
+    MOV r5, r10
+link_load_scan:               ; un 0 antes del final: no es un destino
+    LB r6, [r4]
+    CMPI r6, 0
+    JEQ link_load_bad
+    ADDI r4, r4, 1
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE link_load_scan
+    LI r6, 0
+    SB r6, [r4]
+    MOV r0, r10
+    JMP link_load_ret
+link_load_bad:
+    LI r0, -1
+link_load_ret:
+    POP r10
+    POP r9
+    RET
+
+; link_splice: r1 = entrada de un enlace por ruta, r2 = lo que falta de la
+; ruta (puede estar dentro de pathbuf; vacio si el enlace era lo ultimo) ->
+; pathbuf = destino + "/" + lo que falta, y r0 = 0; o -1 si no entra en
+; PATH_MAX, el enlace no sirve o ya se siguieron demasiados. Usa r0 a r7.
+link_splice:
+    PUSH r9
+    PUSH r10
+    PUSH r11
+    MOV r9, r1
+    LI r4, pw_hops
+    LW r5, [r4]
+    ADDI r5, r5, 1
+    SW r5, [r4]
+    CMPI r5, LINK_HOPS
+    JGT link_splice_bad
+    LI r4, pathtmp            ; lo que falta se aparta: pathbuf se va a pisar
+    LI r10, 0
+link_splice_rest:
+    LB r5, [r2]
+    SB r5, [r4]
+    CMPI r5, 0
+    JEQ link_splice_load
+    ADDI r2, r2, 1
+    ADDI r4, r4, 1
+    ADDI r10, r10, 1
+    CMPI r10, PATH_MAX
+    JLT link_splice_rest
+    JMP link_splice_bad
+link_splice_load:
+    MOV r1, r9
+    CALL link_load
+    CMPI r0, 0
+    JLT link_splice_bad
+    MOV r11, r0               ; r11 = largo del destino, r10 = largo de lo que falta
+    ADD r4, r11, r10
+    CMPI r10, 0
+    JEQ link_splice_fits
+    ADDI r4, r4, 1
+link_splice_fits:
+    CMPI r4, PATH_MAX-1
+    JGT link_splice_bad
+    LI r4, pathbuf
+    LI r5, lnkbuf
+link_splice_head:
+    LB r6, [r5]
+    CMPI r6, 0
+    JEQ link_splice_tail
+    SB r6, [r4]
+    ADDI r4, r4, 1
+    ADDI r5, r5, 1
+    JMP link_splice_head
+link_splice_tail:
+    CMPI r10, 0
+    JEQ link_splice_end
+    LI r6, '/'
+    SB r6, [r4]
+    ADDI r4, r4, 1
+    LI r5, pathtmp
+link_splice_copy:
+    LB r6, [r5]
+    CMPI r6, 0
+    JEQ link_splice_end
+    SB r6, [r4]
+    ADDI r4, r4, 1
+    ADDI r5, r5, 1
+    JMP link_splice_copy
+link_splice_end:
+    LI r6, 0
+    SB r6, [r4]
+    LI r0, 0
+    JMP link_splice_ret
+link_splice_bad:
+    LI r0, -1
+link_splice_ret:
+    POP r11
+    POP r10
+    POP r9
+    RET
+
+; symlink: r1 = el destino (un texto: no hace falta que exista), r2 = ruta del
+; enlace nuevo
+sys_symlink:
+    LI r4, sym_src            ; el destino se copia al final: recorrer la ruta del
+    SW r1, [r4]               ; nombre puede pasar por otro enlace y usar lnkbuf
+    MOV r1, r2
+    CALL path_leaf_nf
+    CMPI r0, 0
+    JNE sys_err
+    LI r1, namebuf
+    CALL fs_lookup
+    CMPI r0, 0
+    JNE sys_err               ; ya hay algo con ese nombre
+    LI r1, lk_parent
+    LW r1, [r1]
+    CALL dir_may
+    CMPI r0, 0
+    JEQ sys_err
+    LI r10, dir_cache
+    LI r5, fs_entries
+    LW r5, [r5]
+symlink_find:
+    LB r6, [r10+D_USED]
+    CMPI r6, 1
+    JNE symlink_room
+    ADDI r10, r10, D_ENTRY
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE symlink_find
+    JMP sys_err               ; directorio lleno
+symlink_room:
+    LI r4, sym_slot
+    SW r10, [r4]
+    LI r1, lnkbuf
+    LI r2, SECTOR
+    CALL memzero
+    LI r1, sym_src
+    LW r1, [r1]
+    LI r2, lnkbuf
+    LI r3, PATH_MAX
+    CALL copy_user_str
+    CMPI r0, 0
+    JNE sys_err
+    LI r4, lnkbuf
+    LI r12, 0                 ; r12 = largo del destino
+symlink_len:
+    LB r5, [r4]
+    CMPI r5, 0
+    JEQ symlink_sized
+    ADDI r4, r4, 1
+    ADDI r12, r12, 1
+    JMP symlink_len
+symlink_sized:
+    CMPI r12, 0
+    JEQ sys_err
+    LI r4, sym_slot
+    LW r10, [r4]
+    CALL fs_alloc
+    CMPI r0, 0
+    JEQ sys_err               ; disco lleno
+    MOV r11, r0
+    MOV r1, r11
+    LI r2, lnkbuf
+    CALL disk_write
+    CMPI r0, 0
+    JEQ symlink_new
+    MOV r1, r11
+    CALL fs_free_chain
+    JMP sys_err
+symlink_new:
+    MOV r1, r10
+    LI r2, D_ENTRY
+    CALL memzero
+    LI r1, namebuf
+    MOV r2, r10
+    LI r3, NAME_MAX-1
+    CALL strncpy
+    LI r3, 1
+    SB r3, [r10+D_USED]
+    LI r3, 3
+    SB r3, [r10+D_KIND]
+    LI r4, cur_uid
+    LW r4, [r4]
+    ADD r4, r4, r4
+    SB r4, [r10+D_LOCK]
+    LI r3, lk_parent
+    LW r3, [r3]
+    SB r3, [r10+D_PARENT]
+    SW r12, [r10+D_SIZE]
+    SW r11, [r10+D_FIRST]
+    CALL date_stamp
+    CALL fs_flush
+    JMP sys_ok
+
+; readlink: r1 = ruta de un enlace por ruta, r2 = bufer de PATH_MAX bytes ->
+; deja el destino terminado en 0 y devuelve su largo; -1 si no es un enlace
+sys_readlink:
+    MOV r9, r2
+    CALL path_leaf_nf
+    CMPI r0, 0
+    JNE sys_err
+    LI r1, namebuf
+    CALL fs_lookup
+    MOV r10, r0
+    CMPI r10, 0
+    JEQ sys_err
+    LB r3, [r10+D_KIND]
+    CMPI r3, 3
+    JNE sys_err
+    MOV r2, r9
+    LI r3, PATH_MAX
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r9, r0
+    MOV r1, r10
+    CALL link_load
+    CMPI r0, 0
+    JLT sys_err
+    LI r4, lnkbuf
+readlink_copy:
+    LB r5, [r4]
+    SB r5, [r9]
+    ADDI r4, r4, 1
+    ADDI r9, r9, 1
+    CMPI r5, 0
+    JNE readlink_copy
+    JMP sys_ret
 
 ; getuid: devuelve el usuario del proceso
 sys_getuid:
@@ -3084,7 +3379,7 @@ sys_link:
     JEQ sys_err
     MOV r11, r10              ; r11 = el archivo
     MOV r1, r9
-    CALL path_leaf            ; namebuf = nombre nuevo, lk_parent = su carpeta
+    CALL path_leaf_nf            ; namebuf = nombre nuevo, lk_parent = su carpeta
     CMPI r0, 0
     JNE sys_err
     LI r1, namebuf
@@ -3383,7 +3678,7 @@ datestr_two:
 ; Ninguno de los dos puede estar abierto.
 sys_rename:
     MOV r9, r2
-    CALL path_leaf
+    CALL path_leaf_nf
     CMPI r0, 0
     JNE sys_err
     LI r1, namebuf
@@ -3404,7 +3699,7 @@ sys_rename:
     CMPI r0, 0
     JNE sys_err
     MOV r1, r9
-    CALL path_leaf            ; namebuf = nombre nuevo, lk_parent = su carpeta
+    CALL path_leaf_nf            ; namebuf = nombre nuevo, lk_parent = su carpeta
     CMPI r0, 0
     JNE sys_err
     LI r1, namebuf
@@ -3463,6 +3758,9 @@ rename_file:
     LB r3, [r10+D_KIND]       ; el archivo que entra queda con el dueno y el
     CMPI r3, 0                ; permiso del que reemplaza: asi guardar armando uno
     JNE rename_drop           ; aparte y renombrandolo no vuelve comun uno privado
+    LB r3, [r11+D_KIND]       ; (de un enlace por ruta no se hereda nada)
+    CMPI r3, 3
+    JEQ rename_drop
     PUSH r10
     MOV r10, r11
     CALL entry_resolve
@@ -3552,7 +3850,7 @@ protect_get:
 
 ; mkdir: r1 = ruta de la carpeta nueva
 sys_mkdir:
-    CALL path_leaf
+    CALL path_leaf_nf
     CMPI r0, 0
     JNE sys_err
     LI r1, namebuf
@@ -3743,7 +4041,7 @@ readdir_copy:
     ADDI r5, r5, -1
     CMPI r5, 0
     JNE readdir_copy
-    LB r5, [r7+D_KIND]        ; 1 un archivo, 2 una carpeta
+    LB r5, [r7+D_KIND]        ; 1 un archivo, 2 una carpeta, 4 un enlace por ruta
     CMPI r5, 2
     JEQ readdir_link
     ADDI r0, r5, 1
@@ -5245,6 +5543,41 @@ entry_parent_done:
 ; buscarlo en lk_parent. Devuelve 0, o -1 si la ruta no sirve.
 ; Conserva de r8 en adelante.
 path_leaf:
+    CALL path_leaf_nf
+    CMPI r0, 0
+    JNE path_leaf_bad
+path_leaf_again:
+    LI r1, namebuf
+    CALL fs_lookup
+    CMPI r0, 0
+    JEQ path_leaf_done
+    LB r3, [r0+D_KIND]
+    CMPI r3, 3
+    JNE path_leaf_done
+    MOV r1, r0                ; es un enlace por ruta: se sigue desde su carpeta
+    LI r2, path_empty
+    CALL link_splice
+    CMPI r0, 0
+    JNE path_leaf_bad
+    LI r4, lk_parent
+    LW r4, [r4]
+    LI r5, pw_start
+    SW r4, [r5]
+    LI r2, 1
+    CALL path_walk
+    CMPI r0, 0
+    JLT path_leaf_bad
+    LI r4, lk_parent
+    SW r0, [r4]
+    JMP path_leaf_again
+path_leaf_done:
+    LI r0, 0
+    RET
+
+; path_leaf_nf: como path_leaf, pero si el ultimo nombre es un enlace por ruta
+; no lo sigue: para lo que trabaja sobre el enlace (borrarlo, renombrarlo) o
+; pregunta si el nombre esta libre.
+path_leaf_nf:
     LI r2, pathbuf
     LI r3, PATH_MAX
     CALL copy_user_str
@@ -5280,6 +5613,19 @@ path_walk:
     SW r3, [r4]
     LI r4, pw_blocked
     SW r3, [r4]
+    LI r4, pw_start           ; siguiendo un enlace se sale de la carpeta del
+    LW r3, [r4]               ; enlace, no de la actual
+    CMPI r3, -1
+    JEQ pw_first
+    MOV r10, r3
+    LI r3, -1
+    SW r3, [r4]
+    LB r2, [r9]
+    CMPI r2, '/'
+    JNE pw_next
+    LI r10, 0
+    JMP pw_next
+pw_first:
     LB r2, [r9]
     CMPI r2, '/'
     JNE pw_rel
@@ -5378,6 +5724,28 @@ pw_enter:
     CALL fs_lookup
     CMPI r0, 0
     JEQ pw_bad
+    LB r3, [r0+D_KIND]
+    CMPI r3, 3
+    JNE pw_folder
+    MOV r1, r0                ; un enlace por ruta en el camino: la ruta pasa a
+    MOV r2, r9                ; ser su destino mas lo que faltaba, y se sigue
+pw_link_rest:                 ; desde la carpeta donde esta el enlace
+    LB r3, [r2]
+    CMPI r3, '/'
+    JNE pw_link_go
+    ADDI r2, r2, 1
+    JMP pw_link_rest
+pw_link_go:
+    CALL link_splice
+    CMPI r0, 0
+    JNE pw_bad
+    LI r9, pathbuf
+    LB r2, [r9]
+    CMPI r2, '/'
+    JNE pw_next
+    LI r10, 0
+    JMP pw_next
+pw_folder:
     LB r3, [r0+D_KIND]
     CMPI r3, 1
     JNE pw_bad
@@ -5733,8 +6101,31 @@ spawn_by_name:
     MOV r8, r1
     MOV r12, r2
     CALL fs_lookup
+spawn_follow:
     CMPI r0, 0
     JEQ spawn_fail
+    LB r3, [r0+D_KIND]
+    CMPI r3, 3
+    JNE spawn_found
+    MOV r1, r0                ; un enlace por ruta a un programa
+    LI r2, path_empty
+    CALL link_splice
+    CMPI r0, 0
+    JNE spawn_fail
+    LI r4, lk_parent
+    LW r4, [r4]
+    LI r5, pw_start
+    SW r4, [r5]
+    LI r2, 1
+    CALL path_walk
+    CMPI r0, 0
+    JLT spawn_fail
+    LI r4, lk_parent
+    SW r0, [r4]
+    LI r1, namebuf
+    CALL fs_lookup
+    JMP spawn_follow
+spawn_found:
     MOV r10, r0               ; un programa se puede lanzar por cualquiera de sus nombres
     CALL entry_resolve
     CMPI r0, 0
@@ -6040,6 +6431,13 @@ fs_dirty:   .word 0           ; 1 si la tabla cambio en memoria y falta escribir
 cur_uid:    .word 0           ; el usuario de la llamada en curso (0 mientras arranca)
 pw_blocked: .word 0           ; path_walk: 1 si la ruta salia de una carpeta en la que el usuario no puede estar
 pw_lenient: .word 0           ; 1 mientras se busca un programa a lanzar: eso no corta el recorrido
+pw_hops:    .word 0           ; enlaces por ruta seguidos en esta llamada
+pw_start:   .word -1          ; path_walk: la carpeta de la que sale la proxima vez (-1: la actual)
+path_empty: .word 0
+sym_src:    .word 0           ; SYS_SYMLINK: el texto del destino, en el proceso
+sym_slot:   .word 0           ; y la entrada libre que encontro
+spawn_blocked: .word 0
+spawn_name: .space 24
 rm_mine:    .word 0           ; SYS_RMTREE: 1 si la carpeta que se borra es del que la borra
 
 name_idle:  .asciz "idle"
@@ -6098,6 +6496,8 @@ proc_table: .space NPROC*P_SIZE
 kstack:     .space 1024
 kstack_top:
 secbuf:     .space SECTOR
+lnkbuf:     .space SECTOR     ; el destino de un enlace por ruta
+pathtmp:    .space PATH_MAX+4
 fat_cache:  .space FAT_SECTORS*SECTOR     ; el directorio va pegado a la tabla,
 dir_cache:  .space DIR_MAX*SECTOR         ; igual que en el disco
 date_cache: .space SECTOR                 ; y las fechas pegadas al directorio (formato 3)

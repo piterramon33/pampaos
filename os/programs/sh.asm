@@ -1141,6 +1141,7 @@ s_help:
     .ascii "  proteger ARCHIVO   lo deja de solo lectura (proteger -n le saca la marca)\n"
     .ascii "  fecha [ARCHIVO]    la fecha y la hora, o cuando cambio ese archivo\n"
     .ascii "  ln ARCHIVO NOMBRE  le da otro nombre al mismo archivo (no es una copia)\n"
+    .ascii "  ln -s DESTINO NOMBRE   un enlace por ruta: NOMBRE lleva a DESTINO\n"
     .ascii "Donde va un archivo puede ir una ruta: cat docs/nota, cp nota /docs/copia\n"
     .ascii "  usuario [NOMBRE]   crea un usuario, o los muestra;  quien  dice cual sos\n"
     .ascii "  como USUARIO [ORDEN]   abre una shell de ese usuario, o corre esa orden\n"

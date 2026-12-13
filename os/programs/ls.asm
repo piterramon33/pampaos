@@ -43,6 +43,20 @@ pad:
     ADDI r9, r9, 1
     JMP pad
 size:
+    CMPI r10, 4               ; un enlace por ruta: adonde lleva, y nada mas
+    JNE sized
+    LI r1, s_to
+    CALL u_puts
+    LI r1, entry
+    LI r2, target
+    LI r0, SYS_READLINK
+    SYSCALL
+    CMPI r0, 0
+    JLT eol
+    LI r1, target
+    CALL u_puts
+    JMP eol
+sized:
     CMPI r10, 2
     JNE bytes
     LI r1, s_dir
@@ -220,6 +234,7 @@ s_sep:     .asciz ", "
 s_names:   .asciz " nombres"
 s_missing: .asciz "no existe esa carpeta\n"
 s_of:      .asciz ", de "
+s_to:      .asciz "enlace a "
 s_priv:    .asciz ", privado"
 s_shared:  .asciz ", compartido"
 s_user:    .asciz "usuario "
@@ -228,4 +243,5 @@ s_users:   .asciz "/usuarios"
 entry:   .space 24
 stamp:   .space 20
 users_seen: .word 0
+target:  .space 64
 users:   .space 256
