@@ -19,7 +19,7 @@ const MATA = 'func principal(args) { escribir_num(matar(byte(args, 0) - 48)); es
 
 async function machine(options = {}) {
   const m = await boot({ pampa: { mata: MATA }, ...options });
-  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(100); };
+  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(97); };
   m.file = (name) => { m.settle(); return text(pfs.read(m.disk, name)); };
   m.owner = (name) => { m.settle(); return pfs.ownerOf(m.disk, name); };
   m.names = (dir) => { m.settle(); return pfs.list(m.disk, dir).map((f) => (f.dir ? `${f.name}/` : f.name)).sort(); };
@@ -82,9 +82,9 @@ test('usuario crea usuarios, quien dice cual sos y como corre una orden con otro
 
 test('solo el sistema cambia de usuario, crea usuarios o cambia duenos, y no hay vuelta', async () => {
   const m = await withUsers();
-  assert.equal(m.run('como ana como beto quien'), 'como: solo el sistema cambia de usuario\n');
-  assert.equal(m.run('como ana como sistema quien'), 'como: solo el sistema cambia de usuario\n');
-  assert.equal(m.run('como ana como ana quien'), 'como: solo el sistema cambia de usuario\n');
+  assert.equal(m.run('como ana como beto quien'), 'como: ese usuario no tiene clave: solo el sistema pasa a serlo\n');
+  assert.equal(m.run('como ana como sistema quien'), 'como: ese usuario no tiene clave: solo el sistema pasa a serlo\n');
+  assert.equal(m.run('como ana como ana quien'), 'como: ese usuario no tiene clave: solo el sistema pasa a serlo\n');
   assert.equal(m.run('como ana usuario carla'), 'usuario: solo el sistema crea usuarios\n');
   assert.equal(m.run('como ana mata 9'), '-1 -1 1\n'); // ser_usuario(0) falla y sigue siendo ana
   assert.equal(m.run('como ana dueno nota beto'), 'dueno: no se pudo (no existe, o no sos el sistema)\n');
@@ -195,7 +195,7 @@ test('privado: los demas no lo leen, no lo copian ni lo corren, y a una carpeta 
   assert.equal(m.flags('cosas'), 2);
   assert.equal(m.run('permiso nota comun'), ''); // el sistema tambien lo cambia
   assert.equal(m.run('como beto cat nota'), 'hola\n');
-  assert.equal(m.run('permiso nota raro'), 'uso: permiso ARCHIVO [comun|privado|compartido]\n');
+  assert.equal(m.run('permiso nota raro'), 'uso: permiso ARCHIVO [comun|privado|compartido|prestado|propio]\n');
 });
 
 test('compartido: los demas tambien lo cambian, y en una carpeta compartida crean y borran', async () => {
@@ -263,6 +263,7 @@ test('el sistema le da un archivo a otro, y la marca de solo lectura es aparte d
 test('cada uno termina sus procesos y no los de otro; el sistema, los de cualquiera', async () => {
   const m = await withUsers();
   assert.equal(m.run('bg como ana bucle'), '[pid 2] en segundo plano\n');
+  m.cpu.run(5_000_000); // como tarda en lanzar a bucle
   assert.match(m.run('ps'), /^ {2}3 +\S+ +bucle$/m);
   assert.equal(m.run('como beto mata 3'), '-1 -1 2\n');
   assert.equal(m.run('como beto mata 2'), '-1 -1 2\n');
@@ -270,6 +271,7 @@ test('cada uno termina sus procesos y no los de otro; el sistema, los de cualqui
   assert.equal(m.run('como ana mata 3'), '0 -1 1\n');
   assert.doesNotMatch(m.run('ps'), /bucle/);
   assert.equal(m.run('bg como beto bucle'), '[pid 2] en segundo plano\n');
+  m.cpu.run(5_000_000);
   assert.equal(m.run('matar 3'), '');
   assert.doesNotMatch(m.run('ps'), /bucle/);
 });
@@ -279,7 +281,7 @@ test('como sin orden abre una shell de ese usuario, y salir vuelve a la primera'
   assert.equal(m.sh('como ana', 'ana> '), '');
   assert.equal(m.sh('quien', 'ana> '), 'ana\n');
   assert.equal(m.sh('escribir mia de ana', 'ana> '), '');
-  assert.equal(m.sh('como beto quien', 'ana> '), 'como: solo el sistema cambia de usuario\n');
+  assert.equal(m.sh('como beto quien', 'ana> '), 'como: ese usuario no tiene clave: solo el sistema pasa a serlo\n');
   assert.equal(m.sh('usuario carla', 'ana> '), 'usuario: solo el sistema crea usuarios\n');
   assert.equal(m.sh('hola > salida', 'ana> '), ''); // lo que redirige la shell de ana tambien es de ana
   assert.equal(m.sh('cd cosas', '/cosas ana> '), '');

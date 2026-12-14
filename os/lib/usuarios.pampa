@@ -9,11 +9,13 @@
 
 var u_buf[64];        // 64 numeros = 256 bytes: el archivo /usuarios
 var u_len;
+var u_tmp[16];
 
 func u_cargar() {
   var fd;
   var d;
   u_len = 0;
+  si (destino_de("/usuarios", u_tmp) >= 0) { devolver 0; }   // un enlace no vale
   d = dueno_de("/usuarios");
   si (d < 0) { devolver 0; }
   si ((d & 7) != 0) { devolver 0; }
@@ -118,6 +120,7 @@ func u_mostrar(ruta) {
   escribir(nombre);
   si ((d & 8) != 0) { escribir(", privado"); }
   si ((d & 16) != 0) { escribir(", compartido"); }
+  si ((d & 32) != 0) { escribir(", prestado"); }
   escribir("\n");
   devolver 0;
 }

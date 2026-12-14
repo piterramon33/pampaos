@@ -11,7 +11,7 @@ async function machine(options = {}) {
   const m = await boot(options);
   // Lo que hay en el disco visto desde afuera, cuando el kernel no lo está tocando.
   m.file = (name) => {
-    while (!m.cpu.diskSettled) m.cpu.run(100);
+    while (!m.cpu.diskSettled) m.cpu.run(97);
     return pfs.read(m.disk, name);
   };
   m.run = (line) => m.command(line, LONG).replace(/pampa> $/, '').slice(line.length + 1);

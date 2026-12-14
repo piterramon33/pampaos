@@ -204,7 +204,7 @@ test('tubería: lo que escribe un programa lo lee el siguiente, sin perder ni re
   assert.equal(shown(m, 'cat largo | cat'), LARGO);
   assert.equal(shown(m, 'cat largo | cat | cat | cat'), LARGO);
   const lines = ls.split('\n').length - 1;
-  assert.equal(shown(m, 'ls | wc'), `${lines} lineas, ${lines * 3} palabras, ${ls.length} bytes\n`);
+  assert.equal(shown(m, 'ls | wc'), `${lines} lineas, ${lines * 3 + 2} palabras, ${ls.length} bytes\n`); // como y clave dicen ", prestado"
   assert.equal(shown(m, 'cat largo | wc'), `120 lineas, ${LARGO.split(/\s+/).length - 1} palabras, ${LARGO.length} bytes\n`);
   assert.equal(shown(m, 'cat corto | wc'), '2 lineas, 3 palabras, 13 bytes\n');
   assert.equal(shown(m, 'fib | wc'), '1 lineas, 20 palabras, 65 bytes\n');

@@ -14,7 +14,7 @@ const bytes = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 
 async function machine(options = {}) {
   const m = await boot(options);
-  const settle = () => { while (!m.cpu.diskSettled) m.cpu.run(100); };
+  const settle = () => { while (!m.cpu.diskSettled) m.cpu.run(97); };
   m.file = (name) => { settle(); return text(pfs.read(m.disk, name)); };
   // Lo que hay en una carpeta; las carpetas, con una barra al final.
   m.names = (dir) => { settle(); return pfs.list(m.disk, dir).map((f) => (f.dir ? `${f.name}/` : f.name)).sort(); };
@@ -122,6 +122,7 @@ test('un disco de antes de las carpetas sigue sirviendo', async () => {
     prepare: (d) => {
       pfs.write(d, 'vieja', bytes('de antes\n'));
       const v = new DataView(d.buffer);
+      for (let i = 0; i < ENTRIES; i++) d[DIR_AT + i * 32 + 31] = 0; // ni marcas: los programas prestados son de despues
       for (let i = 0; i < ENTRIES; i++) if (d[DIR_AT + i * 32 + 28] === 1) assert.equal(v.getInt32(DIR_AT + i * 32 + 28, true), 1);
     },
   });

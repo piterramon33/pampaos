@@ -19,7 +19,7 @@ const DIR_AT = PFS.DIR_START * 512;
 
 async function machine(options = {}) {
   const m = await boot(options);
-  const settle = () => { while (!m.cpu.diskSettled) m.cpu.run(100); };
+  const settle = () => { while (!m.cpu.diskSettled) m.cpu.run(97); };
   m.file = (name) => { settle(); return text(pfs.read(m.disk, name)); };
   m.names = (dir) => { settle(); return pfs.list(m.disk, dir).map((f) => (f.dir ? `${f.name}/` : f.name)).sort(); };
   m.free = () => { settle(); return pfs.freeSectors(m.disk); };

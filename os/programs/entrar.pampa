@@ -1,0 +1,49 @@
+// entrar: pide usuario y clave y abre la shell de ese usuario. Lo corre la
+// primera shell al arrancar cuando el sistema tiene clave, y lo vuelve a
+// correr cada vez que termina: cuando alguien sale de su sesion (salir) se
+// pide usuario y clave de nuevo.
+// El mensaje es el mismo si el usuario no existe o si la clave no es esa.
+
+#usar h64
+#usar usuarios
+#usar claves
+
+func principal(args) {
+  var nombre[8];
+  var cl[8];
+  var num[1];
+  var u;
+  var p;
+  var ok;
+  si (usuario() != 0 || llamador() != 0 || por_tuberia(0)) {
+    escribir("entrar: lo corre la maquina al arrancar, cuando el sistema tiene clave\n");
+    devolver;
+  }
+  mientras (1) {
+    // Antes de pedir nada no queda corriendo nada de la sesion anterior: un
+    // programa que alguien dejo en segundo plano podria leer el teclado.
+    p = 2;
+    mientras (p < 16) {
+      si (p != pid()) { matar(p); }
+      p = p + 1;
+    }
+    escribir("usuario: ");
+    c_leer(nombre, 15, 1);
+    escribir("clave: ");
+    c_leer(cl, 31, 0);
+    c_cargar();
+    u = u_numero(nombre);
+    c_cargar();
+    ok = 0;
+    si (u >= 0) { ok = c_verifica(u, cl); } sino { c_verifica(0 - 1, cl); }
+    si (ok) {
+      ponerbyte(num, 0, '0' + u);
+      ponerbyte(num, 1, 0);
+      p = ejecutar("como", num);
+      si (p >= 0) { esperar(p); }
+    } sino {
+      dormir(1000);
+      escribir("usuario o clave incorrectos\n");
+    }
+  }
+}

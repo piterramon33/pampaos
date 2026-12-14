@@ -39,6 +39,79 @@ who_copy:
     JNE who_copy
     JMP prompt
 first:
+    CALL locked               ; si el sistema tiene clave, esta shell no atiende
+    CMPI r0, 0                ; a nadie: corre entrar una y otra vez, y cada
+    JEQ open                  ; sesion es una shell lanzada por el
+login:
+    LI r1, c_entrar
+    LI r2, 0
+    LI r0, SYS_SPAWN
+    SYSCALL
+    CMPI r0, 0
+    JLT login_wait
+    MOV r1, r0
+    LI r0, SYS_WAIT
+    SYSCALL
+    JMP login
+login_wait:
+    LI r1, s_no_login
+    CALL u_puts
+    LI r1, 5000
+    LI r0, SYS_SLEEP
+    SYSCALL
+    JMP login
+
+; locked: r0 = 1 si /claves vale (un archivo de verdad, del sistema y privado)
+; y tiene un renglon para el sistema ("0 ...").
+locked:
+    LI r1, s_claves
+    LI r2, lockbuf
+    LI r0, SYS_READLINK
+    SYSCALL
+    CMPI r0, 0
+    JGE locked_no
+    LI r1, s_claves
+    LI r0, SYS_OWNER
+    SYSCALL
+    CMPI r0, 8
+    JNE locked_no
+    LI r1, s_claves
+    LI r2, 0
+    LI r0, SYS_OPEN
+    SYSCALL
+    CMPI r0, 0
+    JLT locked_no
+    MOV r12, r0
+    MOV r1, r12
+    LI r2, lockbuf
+    LI r3, 252
+    LI r0, SYS_READ
+    SYSCALL
+    MOV r13, r0
+    MOV r1, r12
+    LI r0, SYS_CLOSE
+    SYSCALL
+    LI r4, lockbuf
+locked_line:
+    CMPI r13, 28
+    JLT locked_no
+    LB r5, [r4]
+    CMPI r5, '0'
+    JNE locked_next
+    LB r5, [r4+1]
+    CMPI r5, ' '
+    JNE locked_next
+    LI r0, 1
+    RET
+locked_next:
+    ADDI r4, r4, 28
+    ADDI r13, r13, -28
+    JMP locked_line
+locked_no:
+    LI r0, 0
+    RET
+
+open:
     LI r1, s_welcome
     CALL u_puts
 
@@ -1087,6 +1160,9 @@ c_cd:     .asciz "cd"
 c_vars:   .asciz "vars"
 c_correr: .asciz "correr"
 c_salir:  .asciz "salir"
+c_entrar: .asciz "entrar"
+s_claves: .asciz "/claves"
+s_no_login: .asciz "no se pudo correr entrar: la maquina pide usuario y clave y no hay con que\n"
 s_gt:     .asciz "> "
 s_salir_no: .asciz "salir: esta es la primera shell, no hay adonde volver\n"
 s_in_cmd:  .asciz "cat "
@@ -1129,7 +1205,7 @@ s_help:
     .ascii "  cd CARPETA  entra a una carpeta (cd .. sube, cd solo vuelve a la raiz)\n"
     .ascii "  vars        muestra las variables\n"
     .ascii "  correr ARCHIVO   ejecuta los renglones de un archivo (# es un comentario)\n"
-    .ascii "  salir       termina una shell abierta con como\n"
+    .ascii "  salir       termina una shell abierta con como, o la sesion\n"
     .ascii "Cualquier otra palabra ejecuta el programa del disco con ese nombre:\n"
     .ascii "  ls [CARPETA]       archivos y carpetas de donde estas\n"
     .ascii "  cat ARCHIVO        muestra un archivo\n"
@@ -1145,6 +1221,7 @@ s_help:
     .ascii "Donde va un archivo puede ir una ruta: cat docs/nota, cp nota /docs/copia\n"
     .ascii "  usuario [NOMBRE]   crea un usuario, o los muestra;  quien  dice cual sos\n"
     .ascii "  como USUARIO [ORDEN]   abre una shell de ese usuario, o corre esa orden\n"
+    .ascii "  clave [USUARIO]    pone o cambia una clave; con la del sistema, se pide al arrancar\n"
     .ascii "  dueno ARCHIVO [USUARIO]   de quien es, o se lo da a otro (solo el sistema)\n"
     .ascii "  permiso ARCHIVO comun|privado|compartido   que pueden hacerle los demas\n"
     .ascii "  df                 espacio libre en el disco\n"
@@ -1183,6 +1260,7 @@ linebuf: .space 64
 expbuf:  .space 64            ; la linea con las variables pegadas
 cwdbuf:  .space 64
 who:     .space 16
+lockbuf: .space 256
 in_name:  .space 64           ; el archivo de "<" y el de ">"
 out_name: .space 64
 in_cmd:   .space 72           ; "cat ARCHIVO" y "guardar -s ARCHIVO"

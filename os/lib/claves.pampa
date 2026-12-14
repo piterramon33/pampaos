@@ -1,0 +1,180 @@
+// Claves: las claves de los usuarios de PampaOS. Estan en el archivo /claves,
+// que es del sistema y privado, un renglon de 28 bytes por usuario:
+// "N SSSSSSSS RRRRRRRRRRRRRRRR": el numero, una sal y el resumen H64 de la sal,
+// el numero y la clave, vuelto a resumir C_VUELTAS veces. La clave no se
+// guarda. Lo usan clave, entrar y como, con "#usar h64", "#usar usuarios" y
+// "#usar claves" (en ese orden).
+//
+// H64 es para aprender: son 64 bits y nadie lo analizo. Y el archivo solo esta
+// cuidado adentro de la maquina: quien tiene la pagina tiene el disco.
+//
+//   c_estado()            1 si /claves vale, 0 si no existe, -1 si hay otra cosa
+//   c_cargar()            lee el archivo (despues c_linea(u) dice si u tiene clave)
+//   c_verifica(u, clave)  1 si es la clave de u (hay que haber cargado antes)
+//   c_pone(u, clave)      la guarda; 0 o -1
+//   c_leer(buf, max, eco) lee un renglon del teclado; devuelve el largo
+
+var c_buf[64];        // 64 numeros = 256 bytes
+var c_len;
+var c_sal[3];
+var c_res[5];
+var C_VUELTAS = 400;
+
+// Tiene que ser un archivo de verdad (no un enlace), del sistema y privado.
+func c_estado() {
+  var t[16];
+  var d;
+  si (destino_de("/claves", t) >= 0) { devolver 0 - 1; }
+  d = dueno_de("/claves");
+  si (d < 0) { devolver 0; }
+  si (d != 8) { devolver 0 - 1; }
+  devolver 1;
+}
+
+func c_cargar() {
+  var fd;
+  c_len = 0;
+  si (c_estado() != 1) { devolver 0; }
+  fd = abrir("/claves", 0);
+  si (fd < 0) { devolver 0; }
+  c_len = leer(fd, c_buf, 252);
+  cerrar(fd);
+  si (c_len < 0) { c_len = 0; }
+  devolver c_len;
+}
+
+// Donde empieza el renglon del usuario u en lo cargado, o -1.
+func c_linea(u) {
+  var i = 0;
+  mientras (i + 28 <= c_len) {
+    si (byte(c_buf, i) == '0' + u && byte(c_buf, i + 1) == ' ') { devolver i; }
+    i = i + 28;
+  }
+  devolver 0 - 1;
+}
+
+// Deja en c_res los 16 digitos del resumen de la clave de u con la sal c_sal.
+func c_resumen(u, clave) {
+  var i = 0;
+  var a;
+  var b;
+  h_ini();
+  h_texto(c_sal);
+  h_byte(u);
+  h_texto(clave);
+  h_fin();
+  mientras (i < C_VUELTAS) {
+    a = h_a;
+    b = h_b;
+    h_ini();
+    h_palabra(a);
+    h_palabra(b);
+    h_texto(c_sal);
+    h_fin();
+    i = i + 1;
+  }
+  h_hexa(c_res, 0, h_a);
+  h_hexa(c_res, 8, h_b);
+  ponerbyte(c_res, 16, 0);
+}
+
+func c_verifica(u, clave) {
+  var p;
+  var i = 0;
+  var distintos = 0;
+  p = c_linea(u);
+  si (p < 0) {
+    // Sin clave se hace la misma cuenta, para tardar lo mismo.
+    u_copiar(c_sal, "00000000");
+    c_resumen(u, clave);
+    devolver 0;
+  }
+  mientras (i < 8) { ponerbyte(c_sal, i, byte(c_buf, p + 2 + i)); i = i + 1; }
+  ponerbyte(c_sal, 8, 0);
+  c_resumen(u, clave);
+  i = 0;
+  mientras (i < 16) {
+    si (byte(c_res, i) != byte(c_buf, p + 11 + i)) { distintos = distintos + 1; }
+    i = i + 1;
+  }
+  si (distintos == 0) { devolver 1; }
+  devolver 0;
+}
+
+func c_pone(u, clave) {
+  var renglon[7];
+  var fd;
+  var p;
+  var n;
+  var i = 0;
+  var est;
+  est = c_estado();
+  si (est < 0) { devolver 0 - 1; }
+  si (est == 0) {
+    // Nace vacio y privado antes de tener nada adentro.
+    fd = abrir("/claves", 1);
+    si (fd < 0) { devolver 0 - 1; }
+    cerrar(fd);
+    si (permiso("/claves", 1) != 1) { devolver 0 - 1; }
+    si (c_estado() != 1) { devolver 0 - 1; }
+  }
+  c_cargar();
+  p = c_linea(u);
+  // La sal: lo que haya de azar en la maquina, pasado por el resumen.
+  h_ini();
+  h_palabra(milis());
+  h_palabra(tics());
+  h_palabra(fecha());
+  h_palabra(pid() * 16 + u);
+  h_palabra(c_len);
+  h_fin();
+  h_hexa(c_sal, 0, h_a ^ h_d);
+  ponerbyte(c_sal, 8, 0);
+  c_resumen(u, clave);
+  ponerbyte(renglon, 0, '0' + u);
+  ponerbyte(renglon, 1, ' ');
+  mientras (i < 8) { ponerbyte(renglon, 2 + i, byte(c_sal, i)); i = i + 1; }
+  ponerbyte(renglon, 10, ' ');
+  i = 0;
+  mientras (i < 16) { ponerbyte(renglon, 11 + i, byte(c_res, i)); i = i + 1; }
+  ponerbyte(renglon, 27, 10);
+  // Un solo grabar: el renglon queda entero o no queda.
+  si (p >= 0) {
+    fd = abrir("/claves", 3);
+    si (fd < 0) { devolver 0 - 1; }
+    si (mover(fd, p) < 0) { cerrar(fd); devolver 0 - 1; }
+  } sino {
+    fd = abrir("/claves", 2);
+    si (fd < 0) { devolver 0 - 1; }
+  }
+  n = grabar(fd, renglon, 28);
+  cerrar(fd);
+  si (n != 28) { devolver 0 - 1; }
+  devolver 0;
+}
+
+// Lee un renglon del teclado en buf (max letras y el 0). Con eco muestra lo
+// que se escribe; sin eco no muestra nada, que es como se lee una clave.
+func c_leer(buf, max, eco) {
+  var n = 0;
+  var c;
+  mientras (1) {
+    c = leer_tecla();
+    si (c == 10 || c == 13) { romper; }
+    si (c == 8) {
+      si (n > 0) {
+        n = n - 1;
+        si (eco) { escribir_car(8); }
+      }
+      continuar;
+    }
+    si (c >= 32 && c < 127 && n < max) {
+      ponerbyte(buf, n, c);
+      n = n + 1;
+      si (eco) { escribir_car(c); }
+    }
+  }
+  ponerbyte(buf, n, 0);
+  escribir("\n");
+  devolver n;
+}

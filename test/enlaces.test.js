@@ -25,7 +25,7 @@ const HOLA = 'Hola desde un proceso de usuario de PampaOS.\n';
 
 async function machine(options = {}) {
   const m = await boot(options);
-  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(100); };
+  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(97); };
   m.file = (name) => { m.settle(); return text(pfs.read(m.disk, name)); };
   m.free = () => { m.settle(); return pfs.freeSectors(m.disk); };
   m.used = () => { m.settle(); return used(m.disk); };

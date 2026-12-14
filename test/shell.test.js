@@ -21,7 +21,7 @@ async function machine(files = {}, options = {}) {
     ...options,
     prepare: (d) => { for (const [name, data] of Object.entries(files)) pfs.write(d, name, bytes(data)); },
   });
-  m.file = (name) => { while (!m.cpu.diskSettled) m.cpu.run(100); return text(pfs.read(m.disk, name)); };
+  m.file = (name) => { while (!m.cpu.diskSettled) m.cpu.run(97); return text(pfs.read(m.disk, name)); };
   // Lo que mostró una orden, sin su eco ni el indicador del final.
   m.run = (line) => m.command(line, LONG).slice(line.length + 1).replace(/(\/\S* )?pampa> $/, '');
   // No quedó ningún proceso ni ninguna tubería tomada.

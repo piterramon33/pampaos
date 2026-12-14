@@ -20,7 +20,7 @@ const LIGA = 'func principal(args) { var i = 0; mientras (byte(args, i) != 32 &&
 
 async function machine(options = {}) {
   const m = await boot({ pampa: { dest: DEST, liga: LIGA }, ...options });
-  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(100); };
+  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(97); };
   m.file = (name) => { m.settle(); return text(pfs.read(m.disk, name)); };
   m.free = () => { m.settle(); return pfs.freeSectors(m.disk); };
   m.list = (dir) => { m.settle(); return pfs.list(m.disk, dir); };

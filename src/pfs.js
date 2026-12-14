@@ -367,7 +367,22 @@ export function setOwner(disk, path, user) {
   const e = find(disk, path);
   const f = e && (e.dir ? e : findFile(disk, path));
   if (!f || !(user >= 0 && user <= 7)) return false;
-  disk[f.at + 31] = (disk[f.at + 31] & 0xf1) | (user << 1);
+  disk[f.at + 31] = (disk[f.at + 31] & 0xb1) | (user << 1);
+  return true;
+}
+
+// Dice si un archivo es un programa prestado: corre con el usuario de su
+// dueño y no con el de quien lo lanza.
+export function isLent(disk, path) {
+  const e = findFile(disk, path);
+  return !!e && !e.dir && !e.sym && (e.flags & 64) !== 0;
+}
+
+// Presta un programa o deja de prestarlo. Devuelve false si no es un archivo.
+export function lend(disk, path, on = true) {
+  const e = findFile(disk, path);
+  if (!e || e.dir || e.sym) return false;
+  disk[e.at + 31] = (disk[e.at + 31] & 0xbf) | (on ? 64 : 0);
   return true;
 }
 

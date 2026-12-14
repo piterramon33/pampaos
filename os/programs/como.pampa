@@ -7,7 +7,9 @@
 //   como ana
 //   salir
 
+#usar h64
 #usar usuarios
+#usar claves
 
 func principal(args) {
   var quien[4];
@@ -17,6 +19,7 @@ func principal(args) {
   var n = 0;
   var u;
   var p;
+  var cl[8];
   mientras (byte(args, i) != 0 && byte(args, i) != ' ' && n < 15) {
     ponerbyte(quien, n, byte(args, i));
     n = n + 1;
@@ -32,12 +35,42 @@ func principal(args) {
     escribir("como: no existe ese usuario (se crean con: usuario NOMBRE)\n");
     devolver;
   }
+  si (usuario() != 0) {
+    escribir("como: este programa tiene que estar prestado por el sistema\n");
+    devolver;
+  }
+  // como es un programa prestado: corre con el usuario del sistema. Al
+  // sistema no le pregunta nada; a los demas les pide la clave del otro.
+  si (llamador() != 0) {
+    c_cargar();
+    si (c_linea(u) < 0) {
+      escribir("como: ese usuario no tiene clave: solo el sistema pasa a serlo\n");
+      devolver;
+    }
+    si (por_tuberia(0)) {
+      escribir("como: la clave se escribe en el teclado\n");
+      devolver;
+    }
+    escribir("clave de ");
+    escribir(quien);
+    escribir(": ");
+    c_leer(cl, 31, 0);
+    si (c_verifica(u, cl) == 0) {
+      dormir(1000);
+      escribir("como: no es esa\n");
+      devolver;
+    }
+  }
   si (ser_usuario(u) < 0) {
-    escribir("como: solo el sistema cambia de usuario\n");
+    escribir("como: no se pudo cambiar de usuario\n");
     devolver;
   }
   mientras (byte(args, i) == ' ') { i = i + 1; }
   si (byte(args, i) == 0) {
+    si (por_tuberia(0) || por_tuberia(1)) {
+      escribir("como: una shell no va en una tuberia\n");
+      devolver;
+    }
     u_nombre(u, nombre);
     p = ejecutar("sh", nombre);
   } sino {

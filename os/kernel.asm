@@ -133,7 +133,9 @@
 .equ P_PUTS,    124           ; bytes ya entregados de un puts que quedo a medias
 .equ P_CWD,     128           ; su carpeta actual: 0 la raiz, o numero de entrada + 1
 .equ P_UID,     132           ; su usuario: 0 el sistema, que puede todo; lo heredan los que lanza
-.equ P_SIZE,    136
+.equ P_CALLER,  136           ; el usuario del proceso que lo lanzo (para un programa prestado no es el suyo)
+.equ P_PARENT,  140           ; el PCB del proceso que lo lanzo (0 los del arranque)
+.equ P_SIZE,    144
 
 ; Tuberias: lo que un proceso escribe lo lee otro.
 .equ NPIPE,     3
@@ -185,6 +187,7 @@
 .equ L_OWNER,   14
 .equ L_PRIV,    16            ; los demas no lo leen ni entran
 .equ L_SHARED,  32            ; los demas tambien pueden cambiarlo
+.equ L_LENT,    64            ; un programa prestado: corre con el usuario de su dueno, no con el de quien lo lanza
 .equ NUSER,     8
 .equ PATH_MAX,  64            ; una ruta, con el 0 final
 .equ DEPTH_MAX, 3             ; carpetas una adentro de otra
@@ -402,9 +405,38 @@ kbd_ctrlc:
     LW r2, [r9+P_REGS+0]
     CMPI r2, SYS_WAIT
     JNE kbd_wake
-    LW r1, [r9+P_REGS+4]
+    LI r10, NPROC             ; el que esta adelante es el ultimo de la cadena de
+kbd_front:                    ; esperas: la shell espera a como, como a otra shell,
+    LW r1, [r9+P_REGS+4]      ; esa shell a un programa...
     CALL pcb_of
-    MOV r9, r0
+    MOV r11, r0
+    LW r2, [r11+P_STATE]
+    CMPI r2, ST_FREE
+    JEQ kbd_found
+    MOV r9, r11
+    LW r2, [r9+P_STATE]
+    CMPI r2, ST_BLOCKED
+    JNE kbd_found
+    LW r2, [r9+P_REGS+0]
+    CMPI r2, SYS_WAIT
+    JNE kbd_found
+    ADDI r10, r10, -1
+    CMPI r10, 0
+    JNE kbd_front
+kbd_found:
+    LI r2, proc_table+P_SIZE
+    CMP r9, r2
+    JEQ kbd_wake
+    LB r2, [r9+P_NAME]        ; una shell parada en su indicador no se termina:
+    CMPI r2, 's'              ; Ctrl+C no saca a nadie de su sesion
+    JNE kbd_kill
+    LB r2, [r9+P_NAME+1]
+    CMPI r2, 'h'
+    JNE kbd_kill
+    LB r2, [r9+P_NAME+2]
+    CMPI r2, 0
+    JEQ kbd_wake
+kbd_kill:
     LW r2, [r9+P_STATE]
     CMPI r2, ST_FREE
     JEQ kbd_pipes
@@ -578,6 +610,10 @@ sys_entry:
     JEQ sys_link
     CMPI r0, SYS_NLINK
     JEQ sys_nlink
+    CMPI r0, SYS_CALLER
+    JEQ sys_caller
+    CMPI r0, SYS_LEND
+    JEQ sys_lend
     CMPI r0, SYS_SYMLINK
     JEQ sys_symlink
     CMPI r0, SYS_READLINK
@@ -651,9 +687,10 @@ sys_getpid:
 
 ; spawn: r1 = nombre del programa, r2 = argumentos (o 0)
 sys_spawn:
-    LI r4, spio_in            ; sin tuberias: teclado y consola
-    LI r3, 0
-    SW r3, [r4]
+    LI r4, spio_in            ; las tuberias del que lo lanza: la shell no tiene
+    LW r3, [r8+P_IN]          ; (teclado y consola), pero un programa que esta
+    SW r3, [r4]               ; en una tuberia y lanza a otro (como) se la pasa
+    LW r3, [r8+P_OUT]
     SW r3, [r4+4]
 sys_spawn_any:
     MOV r9, r2
@@ -735,6 +772,14 @@ sys_spawn_made:
     SW r5, [r0+P_CWD]
     LW r5, [r8+P_UID]
     SW r5, [r0+P_UID]
+    SW r5, [r0+P_CALLER]
+    SW r8, [r0+P_PARENT]
+    LI r4, spawn_lent
+    LW r5, [r4]
+    CMPI r5, 0
+    JLT sys_spawn_io
+    SW r5, [r0+P_UID]
+sys_spawn_io:
     LI r4, spio_in
     LW r5, [r4]
     SW r5, [r0+P_IN]
@@ -1097,6 +1142,9 @@ sys_wait:
     LW r3, [r0+P_STATE]
     CMPI r3, ST_FREE
     JEQ sys_ok
+    LW r3, [r0+P_PARENT]      ; se espera a un proceso que uno lanzo. Si en ese
+    CMP r3, r8                ; lugar ya hay otro (el que uno lanzo termino y el
+    JNE sys_ok                ; numero se volvio a usar), no hay que esperar mas
     JMP block_retry
 
 sys_kill:
@@ -1115,6 +1163,9 @@ sys_kill:
     LW r5, [r9+P_UID]
     CMP r4, r5
     JNE sys_err
+    LW r5, [r9+P_CALLER]      ; ni lo que lanzo el sistema para el: el como que
+    CMPI r5, 0                ; sostiene su sesion
+    JEQ sys_err
 kill_go:
     MOV r1, r9
     CALL proc_free
@@ -1856,6 +1907,22 @@ open_exists:
     AND r6, r6, r5
     CMPI r6, 0
     JNE sys_err
+    LB r6, [r10+D_LOCK]       ; un programa que se abre para escribir deja de
+    LI r5, L_LENT             ; estar prestado: nadie le cambia el contenido a
+    AND r5, r6, r5            ; algo que corre con el usuario de otro
+    CMPI r5, 0
+    JEQ open_own
+    LI r5, 0xBF
+    AND r6, r6, r5
+    SB r6, [r10+D_LOCK]
+    PUSH r9
+    PUSH r10
+    PUSH r12
+    CALL fs_flush
+    POP r12
+    POP r10
+    POP r9
+open_own:
     MOV r1, r10               ; no se pisa un archivo que alguien tiene abierto
     CALL entry_open
     CMPI r0, 0
@@ -3150,7 +3217,7 @@ sys_chown:
     JGE sys_err
     CALL perm_find
     LB r3, [r10+D_LOCK]
-    LI r4, 0xF1
+    LI r4, 0xB1               ; (y deja de estar prestado)
     AND r3, r3, r4
     ADD r12, r12, r12
     OR r3, r3, r12
@@ -3198,7 +3265,47 @@ sys_owner:
     LB r0, [r10+D_LOCK]
     LI r4, 1
     SHR r0, r0, r4
-    LI r4, 31
+    LI r4, 63
+    AND r0, r0, r4
+    JMP sys_ret
+
+; caller: el usuario del proceso que lanzo a este
+sys_caller:
+    LW r0, [r8+P_CALLER]
+    JMP sys_ret
+
+; lend: r1 = ruta de un archivo, r2 = 1 lo presta, 0 deja de prestarlo, -1
+; pregunta -> como quedo. Solo el sistema lo cambia.
+sys_lend:
+    MOV r12, r2
+    CMPI r12, -1
+    JLT sys_err
+    CMPI r12, 1
+    JGT sys_err
+    CALL perm_find
+    LB r3, [r10+D_KIND]
+    CMPI r3, 0
+    JNE sys_err
+    CMPI r12, -1
+    JEQ lend_get
+    LW r4, [r8+P_UID]
+    CMPI r4, 0
+    JNE sys_err
+    LB r3, [r10+D_LOCK]
+    LI r4, 0xBF
+    AND r3, r3, r4
+    LI r4, 6
+    SHL r12, r12, r4
+    OR r3, r3, r12
+    SB r3, [r10+D_LOCK]
+    PUSH r10
+    CALL fs_flush
+    POP r10
+lend_get:
+    LB r0, [r10+D_LOCK]
+    LI r4, 6
+    SHR r0, r0, r4
+    LI r4, 1
     AND r0, r0, r4
     JMP sys_ret
 
@@ -6135,6 +6242,20 @@ spawn_found:
     CALL entry_may
     CMPI r0, 0
     JEQ spawn_fail
+    LI r4, spawn_lent         ; un programa prestado corre con el usuario de su dueno
+    LI r5, -1
+    SW r5, [r4]
+    LB r5, [r10+D_LOCK]
+    LI r6, L_LENT
+    AND r6, r5, r6
+    CMPI r6, 0
+    JEQ spawn_own
+    LI r6, L_OWNER
+    AND r5, r5, r6
+    LI r6, 1
+    SHR r5, r5, r6
+    SW r5, [r4]
+spawn_own:
     MOV r9, r10               ; r9 = entrada de directorio
     LW r2, [r9+D_SIZE]
     CMPI r2, 1
@@ -6227,6 +6348,8 @@ spawn_init:
     SW r1, [r10+P_PUTS]
     SW r1, [r10+P_CWD]
     SW r1, [r10+P_UID]
+    SW r1, [r10+P_CALLER]
+    SW r1, [r10+P_PARENT]
     LI r1, 3
     SW r1, [r10+P_STATUS]     ; modo usuario con interrupciones
     LI r1, ST_READY
@@ -6434,6 +6557,7 @@ pw_lenient: .word 0           ; 1 mientras se busca un programa a lanzar: eso no
 pw_hops:    .word 0           ; enlaces por ruta seguidos en esta llamada
 pw_start:   .word -1          ; path_walk: la carpeta de la que sale la proxima vez (-1: la actual)
 path_empty: .word 0
+spawn_lent: .word -1          ; el dueno del programa que se esta lanzando si esta prestado, o -1
 sym_src:    .word 0           ; SYS_SYMLINK: el texto del destino, en el proceso
 sym_slot:   .word 0           ; y la entrada libre que encontro
 spawn_blocked: .word 0

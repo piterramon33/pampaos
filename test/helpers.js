@@ -18,7 +18,9 @@ const DATE = Number(process.env.PAMPA_DATE) || 0;
 // (después no: el kernel trabaja con su copia de la tabla y del directorio).
 // options.date es la fecha de la máquina (segundos desde 1970); sin ella no
 // tiene calendario. Se cambia en cualquier momento con m.date = ...
-export async function boot({ disk, prepare, date = DATE, ...options } = {}) {
+// options.prompt es lo que la maquina muestra cuando termina de arrancar: con
+// clave del sistema no es el indicador sino 'usuario: '.
+export async function boot({ disk, prepare, date = DATE, prompt = 'pampa> ', ...options } = {}) {
   const system = await buildSystem(read, options);
   const m = { out: '', system };
   m.disk = disk ? installPrograms(disk, system.programs) : makeDisk(system.programs);
@@ -28,7 +30,7 @@ export async function boot({ disk, prepare, date = DATE, ...options } = {}) {
   m.cpu.attachDisk(m.disk);
   m.cpu.loadImage(system.image);
   drive(m);
-  m.until((s) => s.endsWith('pampa> '));
+  m.until((s) => s.endsWith(prompt));
   return m;
 }
 

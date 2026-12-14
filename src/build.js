@@ -17,11 +17,16 @@ export const PROGRAMS = [
 ];
 
 // Programas del sistema escritos en Pampa (os/programs/NOMBRE.pampa).
-export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador', 'resumen', 'cifra', 'cadena', 'tero', 'guardar', 'parche', 'cola', 'cortar', 'fecha', 'usuario', 'quien', 'como', 'dueno', 'permiso'];
+export const PAMPA_PROGRAMS = ['fib', 'wc', 'adivina', 'dibujo', 'contador', 'reloj', 'editor', 'vc', 'paq', 'bd', 'servidor', 'navegador', 'resumen', 'cifra', 'cadena', 'tero', 'guardar', 'parche', 'cola', 'cortar', 'fecha', 'usuario', 'quien', 'como', 'dueno', 'permiso', 'clave', 'entrar'];
 
 // Partes en Pampa que comparten varios programas (os/lib/NOMBRE.pampa). Un
 // programa las trae con un renglon "#usar NOMBRE".
-export const PAMPA_LIBS = ['h64', 'motor', 'usuarios'];
+export const PAMPA_LIBS = ['h64', 'motor', 'usuarios', 'claves'];
+
+// Programas prestados: corren con el usuario del sistema aunque los lance
+// otro, porque tocan lo que solo el sistema toca (cambiar de usuario, las
+// claves). La marca se pone cada vez que se instala el sistema.
+export const LENT = ['como', 'clave'];
 
 // El sitio de ejemplo que viene en el disco (os/sitio/): lo entrega `servidor`.
 export const SITE = ['index.htm', 'red.htm', 'pampa.htm'];
@@ -226,6 +231,11 @@ export function installPrograms(disk, programs) {
     const have = pfs.read(disk, name);
     if (have && have.length === bytes.length && have.every((b, i) => b === bytes[i])) continue;
     pfs.write(disk, name, bytes, { force: true });
+  }
+  for (const name of LENT) {
+    if (!Object.hasOwn(programs, name) || pfs.isDir(disk, name)) continue;
+    pfs.setOwner(disk, name, 0);
+    pfs.lend(disk, name, true);
   }
   return disk;
 }

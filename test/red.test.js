@@ -41,6 +41,14 @@ func principal(args) {
 
 const PROGRAMS = { eco: ECO, manda: MANDA };
 
+// Lanza eco en segundo plano y espera a que abra su puerto. El numero del
+// puerto y el indicador de la shell pueden salir en cualquier orden.
+const eco = (m, port) => {
+  m.mark = m.out.length;
+  for (const ch of 'bg eco\n') m.cpu.pushKey(ch.charCodeAt(0));
+  m.until((s) => s.includes('pampa> ') && s.includes(port + '\n'));
+};
+
 // La suma de control de una trama, como la calcula el kernel.
 function checksum(frame) {
   let a = frame.length;
@@ -84,8 +92,7 @@ test('un paquete va de una máquina a otra y vuelve', async () => {
   const [hub, a, b] = await network(2);
   const frames = [];
   hub.onFrame = (f) => frames.push(Array.from(f));
-  b.command('bg eco');
-  b.until('519\n');                         // máquina 2, puerto 7
+  eco(b, 519);                         // máquina 2, puerto 7
   assert.equal(a.run('manda 519 hola'), '384 0 519: hola\n');   // desde 1:128
   // En el cable: destino, origen, puertos, suma y los datos.
   assert.equal(frames.length, 2);
@@ -100,8 +107,7 @@ test('un paquete va de una máquina a otra y vuelve', async () => {
 
 test('una máquina se puede hablar a sí misma', async () => {
   const [, a] = await network(1);
-  a.command('bg eco');
-  a.until('263\n');
+  eco(a, 263);
   assert.equal(a.run('manda 263 yo mismo'), '384 0 263: yo mismo\n');
 });
 
@@ -126,8 +132,7 @@ test('si nadie contesta, la espera vence y el programa sigue', async () => {
 test('una trama dañada o que no es para esta máquina se descarta', async () => {
   const [hub, a, b] = await network(2);
   const frames = [];
-  b.command('bg eco');
-  b.until('519\n');
+  eco(b, 519);
   hub.onFrame = (f) => frames.push(Array.from(f));
   const good = frame(2, 1, 7, 99, 'sana');
   const cases = {
@@ -168,13 +173,11 @@ test('el puerto queda libre cuando el programa termina, lo matan o falla', async
     ponerbyte(0, 40000, 1);
   }`;
   const [, a] = await network(1, {}, { pampa: { rompe } });
-  a.command('bg eco');
-  a.until('263\n');
+  eco(a, 263);
   assert.match(a.run('rompe'), /^-1\n/);                    // ocupado
   assert.match(a.command('matar 2'), /pampa> $/);
   assert.match(a.run('rompe'), /^263\n\n\[kernel\] proceso \d+ \(rompe\) terminado/);
-  a.command('bg eco');
-  a.until('263\n');                                         // otra vez libre
+  eco(a, 263);                                         // otra vez libre
   for (let i = 0; i < 10; i++) assert.match(a.run('manda 263 x'), /^\d+ 0 263: x\n$/);
 });
 
@@ -225,8 +228,7 @@ test('esperar un paquete no gasta procesador', async () => {
     return a.cpu.instructions - before;
   };
   const alone = idle();
-  a.command('bg eco');
-  a.until('263\n');
+  eco(a, 263);
   const waiting = idle();
   assert.ok(waiting < alone * 1.2, `${waiting} instrucciones esperando, ${alone} sin nadie`);
   assert.equal(a.run('manda 263 sigue'), '384 0 263: sigue\n');

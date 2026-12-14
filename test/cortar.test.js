@@ -19,7 +19,7 @@ const used = (d) => { let n = 0; for (let i = 0; i < pfs.layout(d).entries; i++)
 
 async function machine(options = {}) {
   const m = await boot(options);
-  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(100); };
+  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(97); };
   m.file = (name) => { m.settle(); return text(pfs.read(m.disk, name)); };
   m.free = () => { m.settle(); return pfs.freeSectors(m.disk); };
   m.used = () => { m.settle(); return used(m.disk); };

@@ -1,0 +1,84 @@
+// clave [USUARIO]: pone o cambia una clave. Sin nombre, la tuya. El sistema
+// le pone clave a cualquiera; los demas cambian solo la suya, diciendo antes
+// la que tienen. La primera tiene que ser la del sistema: desde ese momento
+// la maquina pide usuario y clave al arrancar, y como USUARIO le pide la
+// clave a quien no es el sistema. Las claves van resumidas en /claves; para
+// sacarlas todas, el sistema borra ese archivo.
+// Es un programa prestado: corre con el usuario del sistema, que es el unico
+// que toca /claves, y llamador() le dice quien lo lanzo.
+//   clave sistema
+//   usuario ana
+//   clave ana
+
+#usar h64
+#usar usuarios
+#usar claves
+
+func principal(args) {
+  var quien;
+  var u;
+  var actual[8];
+  var nueva[8];
+  var otra[8];
+  var n;
+  var primera = 0;
+  quien = llamador();
+  si (usuario() != 0) {
+    escribir("clave: este programa tiene que estar prestado por el sistema\n");
+    devolver;
+  }
+  si (por_tuberia(0)) {
+    escribir("clave: la clave se escribe en el teclado\n");
+    devolver;
+  }
+  u = quien;
+  si (byte(args, 0) != 0) {
+    u = u_numero(args);
+    si (u < 0) {
+      escribir("clave: no existe ese usuario\n");
+      devolver;
+    }
+  }
+  si (quien != 0 && u != quien) {
+    escribir("clave: solo el sistema le cambia la clave a otro\n");
+    devolver;
+  }
+  si (c_estado() < 0) {
+    escribir("clave: hay un /claves que no es del sistema: que el sistema lo borre (rm /claves) y se empieza de nuevo\n");
+    devolver;
+  }
+  c_cargar();
+  si (u != 0 && c_linea(0) < 0) {
+    escribir("clave: primero hay que ponerle clave al sistema (clave sistema)\n");
+    devolver;
+  }
+  si (quien != 0 && c_linea(u) >= 0) {
+    escribir("clave actual: ");
+    c_leer(actual, 31, 0);
+    si (c_verifica(u, actual) == 0) {
+      dormir(1000);
+      escribir("clave: no es esa\n");
+      devolver;
+    }
+  }
+  escribir("clave nueva: ");
+  n = c_leer(nueva, 31, 0);
+  si (n < 4) {
+    escribir("clave: tiene que tener de 4 a 31 letras\n");
+    devolver;
+  }
+  escribir("otra vez: ");
+  c_leer(otra, 31, 0);
+  si (u_igual(nueva, otra) == 0) {
+    escribir("clave: no coinciden\n");
+    devolver;
+  }
+  si (u == 0 && c_linea(0) < 0) { primera = 1; }
+  si (c_pone(u, nueva) < 0) {
+    escribir("clave: no se pudo guardar\n");
+    devolver;
+  }
+  si (primera) {
+    escribir("Listo. Desde el proximo arranque la maquina pide usuario y clave.\n");
+  }
+}

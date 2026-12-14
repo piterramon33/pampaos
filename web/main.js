@@ -304,7 +304,9 @@ cpu.onDiskWrite = () => { diskDirty = true; };
 // Guarda solo cuando el kernel no está a mitad de una operación de disco.
 function saveIfNeeded(now, force) {
   if (!diskDirty || (!force && now - lastSave < 400)) return;
-  for (let i = 0; i < 100 && !cpu.diskSettled; i++) cpu.run(1000);
+  // Pasos de un largo primo: con pasos redondos, un programa que cede el
+  // procesador sin parar puede dejar al kernel siempre en el mismo punto.
+  for (let i = 0; i < 100 && !cpu.diskSettled; i++) cpu.run(997);
   if (cpu.diskSettled) saveDisk();
 }
 
@@ -671,7 +673,7 @@ codeSrc.addEventListener('keydown', (e) => {
 // El disco se puede leer o cambiar desde afuera solo cuando el kernel no lo
 // está usando.
 function diskReady() {
-  for (let i = 0; i < 1000 && !cpu.diskSettled; i++) cpu.run(1000);
+  for (let i = 0; i < 1000 && !cpu.diskSettled; i++) cpu.run(997);
   if (!cpu.diskSettled) codeStatus('La máquina está ocupada con el disco. Probá de nuevo en un momento.', true);
   return cpu.diskSettled;
 }
@@ -791,7 +793,7 @@ const ROADMAP = [
   ['done', 'Asignador de memoria'],
   ['partial', 'Shell (comandos, tuberías, redirección, variables y guiones; sin historial, condiciones ni bucles)'],
   ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco, pantalla, ratón)'],
-  ['partial', 'Sistema de archivos (con carpetas, agregar al final, escribir en el medio, achicar, solo lectura, fechas, más de un nombre por archivo, huecos, usuarios con dueño y permiso por archivo, y enlaces por ruta; sin contraseñas ni grupos)'],
+  ['partial', 'Sistema de archivos (con carpetas, agregar al final, escribir en el medio, achicar, solo lectura, fechas, más de un nombre por archivo, huecos, usuarios con dueño y permiso por archivo, enlaces por ruta, y claves con inicio de sesión; sin grupos)'],
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],
   ['partial', 'Gestor de ventanas (mover, traer al frente, cerrar; sin cambiar de tamaño)'],
   ['partial', 'Kit de interfaz gráfica (botones, texto y eventos de clic)'],

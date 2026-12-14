@@ -17,7 +17,7 @@ const FAT_AT = pfs.PFS.FAT_START * 512;
 
 async function machine(options = {}) {
   const m = await boot(options);
-  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(100); };
+  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(97); };
   m.file = (name) => { m.settle(); return text(pfs.read(m.disk, name)); };
   m.free = () => { m.settle(); return pfs.freeSectors(m.disk); };
   m.run = (line) => m.command(line, LONG).slice(line.length + 1).replace(/(\/\S* )?pampa> $/, '');

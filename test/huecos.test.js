@@ -126,7 +126,7 @@ const LEE = `func n(v) { escribir_num(v); escribir(" "); }
 
 async function machine(options = {}) {
   const m = await boot(options);
-  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(100); };
+  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(97); };
   m.bytes = (name) => { m.settle(); return pfs.read(m.disk, name); };
   m.free = () => { m.settle(); return pfs.freeSectors(m.disk); };
   m.real = (name) => { m.settle(); return pfs.sectorsOf(m.disk, name); };

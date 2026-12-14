@@ -29,7 +29,7 @@ const T4 = at(2027, 1, 28, 23, 59, 0);
 
 async function machine(options = {}) {
   const m = await boot(options);
-  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(100); };
+  m.settle = () => { while (!m.cpu.diskSettled) m.cpu.run(97); };
   m.file = (name) => { m.settle(); return text(pfs.read(m.disk, name)); };
   m.when = (name) => { m.settle(); return pfs.dateOf(m.disk, name); };
   m.run = (line) => m.command(line, LONG).slice(line.length + 1).replace(/(\/\S* )?pampa> $/, '');

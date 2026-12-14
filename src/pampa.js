@@ -87,6 +87,8 @@ const SYSCALLS = {
   dueno_de: [60, 1],
   enlazar_ruta: [61, 2],
   destino_de: [62, 2],
+  llamador: [63, 0],
+  prestar: [64, 2],
   milis: [37, 0],
   dormir: [38, 1],
   presentar: [39, 1],

@@ -11,7 +11,7 @@ const text = (data) => data && String.fromCharCode(...data);
 
 async function machine(options = {}) {
   const m = await boot(options);
-  const settle = () => { while (!m.cpu.diskSettled) m.cpu.run(100); };
+  const settle = () => { while (!m.cpu.diskSettled) m.cpu.run(97); };
   m.file = (name) => { settle(); return pfs.read(m.disk, name); };
   m.names = () => { settle(); return pfs.list(m.disk).map((f) => f.name).sort(); };
   m.run = (line) => m.command(line, LONG).replace(/pampa> $/, '').slice(line.length + 1);

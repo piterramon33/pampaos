@@ -114,8 +114,15 @@ mode_shared:
     LI r3, 16
     AND r3, r9, r3
     CMPI r3, 0
-    JEQ dated
+    JEQ mode_lent
     LI r1, s_shared
+    CALL u_puts
+mode_lent:
+    LI r3, 32
+    AND r3, r9, r3
+    CMPI r3, 0
+    JEQ dated
+    LI r1, s_lent
     CALL u_puts
 dated:
     LI r1, entry              ; la fecha, si el disco la guarda y la tiene
@@ -237,6 +244,7 @@ s_of:      .asciz ", de "
 s_to:      .asciz "enlace a "
 s_priv:    .asciz ", privado"
 s_shared:  .asciz ", compartido"
+s_lent:    .asciz ", prestado"
 s_user:    .asciz "usuario "
 s_users:   .asciz "/usuarios"
     .align 4

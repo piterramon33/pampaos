@@ -12,7 +12,7 @@ const pattern = (n, seed = 200) => Uint8Array.from({ length: n }, (_, i) => (i *
 
 function equip(m) {
   m.file = (name) => {
-    while (!m.cpu.diskSettled) m.step(100);
+    while (!m.cpu.diskSettled) m.step(97);
     return pfs.read(m.disk, name);
   };
   m.run = (line) => m.command(line, LONG).replace(/pampa> $/, '').slice(line.length + 1);

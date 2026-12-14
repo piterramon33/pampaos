@@ -7,7 +7,7 @@
 .equ SYS_GETPID, 4    ; devuelve el identificador del proceso
 .equ SYS_SPAWN, 5     ; r1 = nombre del programa; devuelve el pid o -1
 .equ SYS_PUTS, 6      ; r1 = texto terminado en 0
-.equ SYS_WAIT, 7      ; r1 = pid; espera a que termine
+.equ SYS_WAIT, 7      ; r1 = pid; espera a que termine un proceso que uno lanzo (si ya termino, o en ese numero hay otro, vuelve enseguida)
 .equ SYS_KILL, 8      ; r1 = pid; devuelve 0 o -1
 .equ SYS_PS, 9        ; muestra la tabla de procesos
 .equ SYS_MEMFREE, 10  ; devuelve los bytes libres del montículo del kernel
@@ -108,5 +108,10 @@
                       ; carpetas, y puede quedar roto. Un destino sin barra adelante sale de la carpeta del enlace.
                       ; Borrar y renombrar trabajan sobre el enlace; lo demas lo sigue (hasta 8 por llamada)
 .equ SYS_READLINK, 62 ; r1 = ruta de un enlace por ruta, r2 = bufer de 64 bytes: deja el destino y devuelve su largo; o -1
+.equ SYS_CALLER, 63   ; devuelve el usuario del proceso que lanzo a este
+.equ SYS_LEND, 64     ; r1 = ruta de un archivo, r2 = 1 lo presta, 0 deja de prestarlo, -1 pregunta: devuelve como quedo, o -1.
+                      ; Un programa prestado corre con el usuario de su dueno y no con el de quien lo lanza (SYS_CALLER le
+                      ; dice quien fue). Solo el sistema lo cambia; escribirlo o cambiarle el dueno le saca la marca.
+                      ; SYS_OWNER suma 32 si esta prestado
 .equ SYS_RMTREE, 49   ; r1 = ruta: borra una carpeta con todo lo que tiene adentro (o un archivo, como SYS_UNLINK); 0 o -1.
                       ; No borra nada si adentro hay un archivo abierto o un proceso parado; la raiz no se puede nombrar

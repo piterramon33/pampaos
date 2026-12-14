@@ -11,7 +11,7 @@ const table = (...rows) => bytes(rows.map((r) => `${r.join('\t')}\n`).join(''));
 async function machine(options = {}) {
   const m = await boot(options);
   m.file = (name) => {
-    while (!m.cpu.diskSettled) m.cpu.run(100);
+    while (!m.cpu.diskSettled) m.cpu.run(97);
     return pfs.read(m.disk, name);
   };
   // Desde el shell, los < y > de una condición van con una barra invertida

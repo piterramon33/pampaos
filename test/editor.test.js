@@ -32,7 +32,7 @@ async function machine(options = {}) {
   m.mem = () => Number(/(\d+) bytes libres/.exec(m.command('mem'))[1]);
   // Lo que hay en el disco visto desde afuera, cuando el kernel no lo está tocando.
   m.file = (name) => {
-    while (!m.cpu.diskSettled) m.cpu.run(100);
+    while (!m.cpu.diskSettled) m.cpu.run(97);
     const data = pfs.read(m.disk, name);
     return data && text(data);
   };
