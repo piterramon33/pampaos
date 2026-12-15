@@ -1,0 +1,168 @@
+// grupo [USUARIO [GRUPO]]: sin nada, dice en que grupo esta cada usuario; con
+// un usuario, el suyo; con un grupo, lo pone en ese (ninguno lo saca). Cada
+// usuario esta en un grupo o en ninguno, y solo el sistema los arma. Un
+// archivo con "permiso ARCHIVO grupo" lo leen y lo cambian el dueno y los que
+// estan en su grupo, y nadie mas.
+// El kernel conoce los grupos por numero (1 a 7); los nombres estan en el
+// archivo /grupos, que se va armando solo. Muestra grupo().
+//   grupo ana ventas
+//   grupo beto ventas
+//   como ana permiso informe grupo
+//   grupo
+
+#usar usuarios
+
+// El numero del grupo con ese nombre en lo cargado de /grupos, o -1.
+func g_numero(nombre) {
+  var i = 0;
+  var j;
+  mientras (i < u_len) {
+    j = 0;
+    mientras (i + 2 + j < u_len && byte(u_buf, i + 2 + j) != 10 && byte(nombre, j) != 0 && byte(u_buf, i + 2 + j) == byte(nombre, j)) { j = j + 1; }
+    si (j > 0 && byte(nombre, j) == 0 && byte(u_buf, i + 1) == ' ' && byte(u_buf, i) >= '1' && byte(u_buf, i) <= '7') {
+      si (i + 2 + j >= u_len) { devolver byte(u_buf, i) - '0'; }
+      si (byte(u_buf, i + 2 + j) == 10) { devolver byte(u_buf, i) - '0'; }
+    }
+    i = u_sigue(i);
+  }
+  devolver 0 - 1;
+}
+
+// Deja en buf el nombre del grupo g: "ninguno", el de /grupos, o "grupo N".
+func g_nombre(g, buf) {
+  var i = 0;
+  var j;
+  si (g == 0) { u_copiar(buf, "ninguno"); devolver 0; }
+  mientras (i < u_len) {
+    si (byte(u_buf, i) - '0' == g && byte(u_buf, i + 1) == ' ') {
+      j = 0;
+      mientras (i + 2 + j < u_len && byte(u_buf, i + 2 + j) != 10 && j < 15) {
+        ponerbyte(buf, j, byte(u_buf, i + 2 + j));
+        j = j + 1;
+      }
+      ponerbyte(buf, j, 0);
+      si (j > 0) { devolver 0; }
+    }
+    i = u_sigue(i);
+  }
+  u_copiar(buf, "grupo ");
+  ponerbyte(buf, 6, '0' + g);
+  ponerbyte(buf, 7, 0);
+  devolver 0;
+}
+
+// 1 si algun usuario esta en el grupo g.
+func g_usado(g) {
+  var u = 1;
+  mientras (u <= 7) {
+    si (grupo(u, 0 - 1) == g) { devolver 1; }
+    u = u + 1;
+  }
+  devolver 0;
+}
+
+func mostrar(u) {
+  var nombre[4];
+  var g[4];
+  var n;
+  u_nombre(u, nombre);
+  n = grupo(u, 0 - 1);
+  u_cargar_de("/grupos");
+  g_nombre(n, g);
+  escribir(nombre);
+  escribir(": ");
+  escribir(g);
+  escribir("\n");
+}
+
+func principal(args) {
+  var quien[4];
+  var nombre[4];
+  var renglon[5];
+  var i = 0;
+  var n = 0;
+  var u;
+  var g;
+  var c;
+  var fd;
+  mientras (byte(args, i) != 0 && byte(args, i) != ' ' && n < 15) {
+    ponerbyte(quien, n, byte(args, i));
+    n = n + 1;
+    i = i + 1;
+  }
+  ponerbyte(quien, n, 0);
+  mientras (byte(args, i) == ' ') { i = i + 1; }
+  si (n == 0) {
+    u = 1;
+    mientras (u <= 7) {
+      u_nombre(u, nombre);
+      si (byte(nombre, 7) != ' ' || grupo(u, 0 - 1) > 0) { mostrar(u); }
+      u = u + 1;
+    }
+    devolver;
+  }
+  u = u_numero(quien);
+  si (u < 1) {
+    escribir("grupo: no existe ese usuario (el sistema no tiene grupo)\n");
+    devolver;
+  }
+  si (byte(args, i) == 0) {
+    mostrar(u);
+    devolver;
+  }
+  si (usuario() != 0) {
+    escribir("grupo: solo el sistema arma los grupos\n");
+    devolver;
+  }
+  g = 0;
+  si (u_igual(args + i, "ninguno") == 0) {
+    n = 0;
+    mientras (byte(args, i + n) != 0) {
+      c = byte(args, i + n);
+      si (n >= 15 || !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9' && n > 0))) {
+        escribir("grupo: el nombre va en minusculas y numeros, empieza con una letra y tiene hasta 15\n");
+        devolver;
+      }
+      n = n + 1;
+    }
+    c = dueno_de("/grupos");
+    si (destino_de("/grupos", u_tmp) >= 0 || (c >= 0 && (c & 7) != 0)) {
+      escribir("grupo: el archivo /grupos no es del sistema y no vale: borralo y arma los grupos de nuevo\n");
+      devolver;
+    }
+    u_cargar_de("/grupos");
+    g = g_numero(args + i);
+    si (g < 0) {
+      // Un grupo nuevo: el primer numero que no tenga nombre ni gente (si se
+      // borro /grupos, los numeros de antes siguen teniendo a sus usuarios).
+      g = 1;
+      mientras (g <= 7) {
+        g_nombre(g, nombre);
+        si (byte(nombre, 5) == ' ' && g_usado(g) == 0) { romper; }
+        g = g + 1;
+      }
+      si (g > 7) {
+        escribir("grupo: no hay lugar para mas grupos (son siete)\n");
+        devolver;
+      }
+      fd = abrir("/grupos", 2);
+      si (fd < 0) {
+        escribir("grupo: no se pudo escribir el archivo /grupos\n");
+        devolver;
+      }
+      ponerbyte(renglon, 0, '0' + g);
+      ponerbyte(renglon, 1, ' ');
+      u_copiar(renglon + 2, args + i);
+      ponerbyte(renglon, 2 + n, 10);
+      c = grabar(fd, renglon, 3 + n);
+      cerrar(fd);
+      si (c != 3 + n) {
+        escribir("grupo: el disco se lleno\n");
+        devolver;
+      }
+    }
+  }
+  si (grupo(u, g) < 0) {
+    escribir("grupo: no se pudo\n");
+  }
+}

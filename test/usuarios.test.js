@@ -195,7 +195,7 @@ test('privado: los demas no lo leen, no lo copian ni lo corren, y a una carpeta 
   assert.equal(m.flags('cosas'), 2);
   assert.equal(m.run('permiso nota comun'), ''); // el sistema tambien lo cambia
   assert.equal(m.run('como beto cat nota'), 'hola\n');
-  assert.equal(m.run('permiso nota raro'), 'uso: permiso ARCHIVO [comun|privado|compartido|prestado|propio]\n');
+  assert.equal(m.run('permiso nota raro'), 'uso: permiso ARCHIVO [comun|privado|compartido|grupo|prestado|propio]\n');
 });
 
 test('compartido: los demas tambien lo cambian, y en una carpeta compartida crean y borran', async () => {

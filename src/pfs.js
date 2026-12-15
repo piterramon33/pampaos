@@ -219,7 +219,8 @@ export function list(disk, path = '') {
       const count = dir || !id ? 1 : 1 + all.filter((x) => x.link === id).length;
       if (count > 1) item.names = count;
       if (user) item.user = user;
-      if (flags & 16) item.private = true;
+      if (flags & 128) item.group = true;
+      else if (flags & 16) item.private = true;
       if (flags & 32) item.shared = true;
       if (date) item.date = date;
       if (e.sym) item.to = String.fromCharCode(...content(disk, e));
@@ -358,7 +359,7 @@ export function ownerOf(disk, path) {
   const e = find(disk, path);
   const f = e && (e.dir ? e : findFile(disk, path));
   if (!f) return null;
-  return { user: f.user, mode: f.flags & 16 ? 'privado' : f.flags & 32 ? 'compartido' : 'comun' };
+  return { user: f.user, mode: f.flags & 128 ? 'grupo' : f.flags & 16 ? 'privado' : f.flags & 32 ? 'compartido' : 'comun' };
 }
 
 // Le cambia el dueño (0 a 7). Lo que se escribe desde afuera de la máquina
@@ -368,6 +369,20 @@ export function setOwner(disk, path, user) {
   const f = e && (e.dir ? e : findFile(disk, path));
   if (!f || !(user >= 0 && user <= 7)) return false;
   disk[f.at + 31] = (disk[f.at + 31] & 0xb1) | (user << 1);
+  return true;
+}
+
+// El grupo de un usuario (1 a 7): 0 si no tiene. Esta en el superbloque, del
+// byte 16 al 23, y solo el kernel lo escribe.
+export function groupOf(disk, user) {
+  const g = user >= 1 && user <= 7 ? disk[16 + user] : 0;
+  return g >= 1 && g <= 7 ? g : 0;
+}
+
+// Pone a un usuario en un grupo (0 lo saca). Es para armar discos.
+export function setGroup(disk, user, group) {
+  if (!(user >= 1 && user <= 7) || !(group >= 0 && group <= 7)) return false;
+  disk[16 + user] = group;
   return true;
 }
 

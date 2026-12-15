@@ -187,6 +187,7 @@
 .equ L_OWNER,   14
 .equ L_PRIV,    16            ; los demas no lo leen ni entran
 .equ L_SHARED,  32            ; los demas tambien pueden cambiarlo
+.equ L_GROUP,   128           ; solo para el grupo del dueno: sus companeros lo leen y lo cambian, los demas no
 .equ L_LENT,    64            ; un programa prestado: corre con el usuario de su dueno, no con el de quien lo lanza
 .equ NUSER,     8
 .equ PATH_MAX,  64            ; una ruta, con el 0 final
@@ -610,6 +611,8 @@ sys_entry:
     JEQ sys_link
     CMPI r0, SYS_NLINK
     JEQ sys_nlink
+    CMPI r0, SYS_GROUP
+    JEQ sys_group
     CMPI r0, SYS_CALLER
     JEQ sys_caller
     CMPI r0, SYS_LEND
@@ -2798,6 +2801,23 @@ entry_may:
     JEQ entry_may_ret
     CMPI r2, 2
     JEQ entry_may_no
+    LI r1, L_GROUP            ; si es del grupo del dueno, los que estan en ese
+    AND r1, r5, r1            ; grupo lo leen y lo cambian (el grupo 0 es no
+    CMPI r1, 0                ; tener grupo, y no coincide con nadie)
+    JEQ entry_may_all
+    LI r1, 1
+    SHR r4, r4, r1
+    SHR r6, r6, r1
+    LI r1, grp_table
+    ADD r4, r4, r1
+    LB r4, [r4]
+    ADD r6, r6, r1
+    LB r6, [r6]
+    CMPI r4, 0
+    JEQ entry_may_all
+    CMP r4, r6
+    JEQ entry_may_ret
+entry_may_all:
     LI r1, L_PRIV
     CMPI r2, 0
     JEQ entry_may_bit
@@ -3231,7 +3251,7 @@ sys_chmod:
     MOV r12, r2
     CMPI r12, -1
     JLT sys_err
-    CMPI r12, 2
+    CMPI r12, 3
     JGT sys_err
     CALL perm_find
     CMPI r12, -1
@@ -3242,21 +3262,77 @@ sys_chmod:
     CMPI r0, 0
     JEQ sys_err
     LB r3, [r10+D_LOCK]
-    LI r4, 0xCF
+    LI r4, 0x4F               ; comun, privado y compartido sacan la marca de grupo
     AND r3, r3, r4
     LI r4, 4
-    SHL r12, r12, r4          ; 1 -> 16 (privado), 2 -> 32 (compartido)
-    OR r3, r3, r12
+    SHL r4, r12, r4           ; 1 -> 16 (privado), 2 -> 32 (compartido)
+    CMPI r12, 3
+    JNE chmod_put
+    LI r4, L_GROUP+L_PRIV     ; 3 -> del grupo: privado para los demas
+chmod_put:
+    OR r3, r3, r4
     SB r3, [r10+D_LOCK]
     PUSH r10
     CALL fs_flush
     POP r10
 chmod_get:
-    LB r0, [r10+D_LOCK]
+    LB r3, [r10+D_LOCK]
+    LI r0, 3
+    LI r4, L_GROUP
+    AND r4, r3, r4
+    CMPI r4, 0
+    JNE sys_ret
     LI r4, 4
-    SHR r0, r0, r4
+    SHR r0, r3, r4
     LI r4, 3
     AND r0, r0, r4
+    JMP sys_ret
+
+; group: r1 = usuario (1 a 7), r2 = grupo (0 ninguno, 1 a 7), o -1 para
+; preguntar -> el grupo de ese usuario. Solo el sistema lo cambia. Queda en
+; el superbloque: se lee el sector, se cambia ese byte y se escribe de vuelta.
+sys_group:
+    MOV r9, r1
+    MOV r12, r2
+    CMPI r9, 0
+    JLT sys_err
+    CMPI r9, NUSER
+    JGE sys_err
+    CMPI r12, -1
+    JEQ group_get
+    LW r4, [r8+P_UID]
+    CMPI r4, 0
+    JNE sys_err
+    CMPI r9, 0
+    JEQ sys_err
+    CMPI r12, 0
+    JLT sys_err
+    CMPI r12, 7
+    JGT sys_err
+    LI r1, 0
+    LI r2, secbuf
+    CALL disk_read
+    CMPI r0, 0
+    JNE sys_err
+    LI r2, secbuf
+    LW r3, [r2]
+    LI r4, FS_MAGIC
+    CMP r3, r4
+    JNE sys_err
+    ADD r2, r2, r9
+    SB r12, [r2+16]
+    LI r1, 0
+    LI r2, secbuf
+    CALL disk_write
+    CMPI r0, 0
+    JNE sys_err
+    LI r4, grp_table
+    ADD r4, r4, r9
+    SB r12, [r4]
+group_get:
+    LI r4, grp_table
+    ADD r4, r4, r9
+    LB r0, [r4]
     JMP sys_ret
 
 ; owner: r1 = ruta -> el dueno, mas 8 si es privado o 16 si es compartido
@@ -3265,7 +3341,7 @@ sys_owner:
     LB r0, [r10+D_LOCK]
     LI r4, 1
     SHR r0, r0, r4
-    LI r4, 63
+    LI r4, 127
     AND r0, r0, r4
     JMP sys_ret
 
@@ -3873,7 +3949,7 @@ rename_file:
     CALL entry_resolve
     LB r12, [r10+D_LOCK]
     POP r10
-    LI r4, 0x3E
+    LI r4, 0xBE               ; (el dueno, el permiso y si es del grupo)
     AND r12, r12, r4
     LB r3, [r10+D_LOCK]
     LI r4, L_LOCK
@@ -5565,6 +5641,26 @@ fs_mount:
     LI r4, FS_MAGIC
     CMP r3, r4
     JNE fs_mount_bad
+    LI r4, 0                  ; el grupo de cada usuario esta en el superbloque,
+fs_mount_grp:                 ; del byte 16 al 23 (0 = sin grupo; lo demas no vale)
+    ADD r5, r2, r4
+    LB r6, [r5+16]
+    CMPI r6, 0
+    JLT fs_mount_grp_none
+    CMPI r6, 7
+    JLE fs_mount_grp_put
+fs_mount_grp_none:
+    LI r6, 0
+fs_mount_grp_put:
+    LI r5, grp_table
+    ADD r5, r5, r4
+    SB r6, [r5]
+    ADDI r4, r4, 1
+    CMPI r4, 8
+    JNE fs_mount_grp
+    LI r5, grp_table          ; el sistema no tiene grupo
+    LI r6, 0
+    SB r6, [r5]
     LW r3, [r2+4]             ; la version dice cuanto ocupa el directorio
     LI r5, 4                  ; y si despues viene el sector de fechas (r7)
     LI r7, 0
@@ -6557,6 +6653,7 @@ pw_lenient: .word 0           ; 1 mientras se busca un programa a lanzar: eso no
 pw_hops:    .word 0           ; enlaces por ruta seguidos en esta llamada
 pw_start:   .word -1          ; path_walk: la carpeta de la que sale la proxima vez (-1: la actual)
 path_empty: .word 0
+grp_table:  .space 8          ; el grupo de cada usuario (0 = ninguno), como esta en el superbloque
 spawn_lent: .word -1          ; el dueno del programa que se esta lanzando si esta prestado, o -1
 sym_src:    .word 0           ; SYS_SYMLINK: el texto del destino, en el proceso
 sym_slot:   .word 0           ; y la entrada libre que encontro

@@ -11,20 +11,26 @@ var u_buf[64];        // 64 numeros = 256 bytes: el archivo /usuarios
 var u_len;
 var u_tmp[16];
 
-func u_cargar() {
+// Lee en u_buf un archivo de nombres ("N nombre" por renglon). Solo vale si
+// es un archivo de verdad y del sistema.
+func u_cargar_de(ruta) {
   var fd;
   var d;
   u_len = 0;
-  si (destino_de("/usuarios", u_tmp) >= 0) { devolver 0; }   // un enlace no vale
-  d = dueno_de("/usuarios");
+  si (destino_de(ruta, u_tmp) >= 0) { devolver 0; }   // un enlace no vale
+  d = dueno_de(ruta);
   si (d < 0) { devolver 0; }
   si ((d & 7) != 0) { devolver 0; }
-  fd = abrir("/usuarios", 0);
+  fd = abrir(ruta, 0);
   si (fd < 0) { devolver 0; }
   u_len = leer(fd, u_buf, 255);
   cerrar(fd);
   si (u_len < 0) { u_len = 0; }
   devolver u_len;
+}
+
+func u_cargar() {
+  devolver u_cargar_de("/usuarios");
 }
 
 func u_igual(a, b) {
@@ -118,7 +124,8 @@ func u_mostrar(ruta) {
   escribir(ruta);
   escribir(": de ");
   escribir(nombre);
-  si ((d & 8) != 0) { escribir(", privado"); }
+  si ((d & 64) != 0) { escribir(", del grupo"); }
+  si ((d & 64) == 0 && (d & 8) != 0) { escribir(", privado"); }
   si ((d & 16) != 0) { escribir(", compartido"); }
   si ((d & 32) != 0) { escribir(", prestado"); }
   escribir("\n");

@@ -1,7 +1,8 @@
 // permiso ARCHIVO [comun|privado|compartido]: que pueden hacer los demas con
 // un archivo o una carpeta tuyos. comun: lo leen y no lo cambian (asi nace
 // todo). privado: no lo leen ni lo corren, y a una carpeta no entran.
-// compartido: tambien lo cambian, y en una carpeta crean y borran. Sin la
+// compartido: tambien lo cambian, y en una carpeta crean y borran. grupo: es
+// privado, salvo para los que estan en tu grupo, que lo leen y lo cambian. Sin la
 // palabra, muestra como esta. Lo cambia el dueno, o el sistema. Muestra permiso().
 //   permiso diario privado
 //   permiso comun compartido
@@ -22,7 +23,7 @@ func principal(args) {
   ponerbyte(ruta, n, 0);
   mientras (byte(args, i) == ' ') { i = i + 1; }
   si (n == 0) {
-    escribir("uso: permiso ARCHIVO [comun|privado|compartido|prestado|propio]\n");
+    escribir("uso: permiso ARCHIVO [comun|privado|compartido|grupo|prestado|propio]\n");
     devolver;
   }
   si (byte(args, i) == 0) {
@@ -32,6 +33,7 @@ func principal(args) {
   si (u_igual(args + i, "comun")) { modo = 0; }
   si (u_igual(args + i, "privado")) { modo = 1; }
   si (u_igual(args + i, "compartido")) { modo = 2; }
+  si (u_igual(args + i, "grupo")) { modo = 3; }
   // prestado y propio son aparte: solo el sistema presta un programa.
   si (u_igual(args + i, "prestado") || u_igual(args + i, "propio")) {
     modo = 0;
@@ -42,7 +44,7 @@ func principal(args) {
     devolver;
   }
   si (modo < 0) {
-    escribir("uso: permiso ARCHIVO [comun|privado|compartido|prestado|propio]\n");
+    escribir("uso: permiso ARCHIVO [comun|privado|compartido|grupo|prestado|propio]\n");
     devolver;
   }
   si (permiso(ruta, modo) < 0) {

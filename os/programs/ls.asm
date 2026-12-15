@@ -104,6 +104,14 @@ when:
     CALL u_puts
     CALL owner_name
 mode:
+    LI r3, 64                 ; del grupo del dueno (que para los demas es privado)
+    AND r3, r9, r3
+    CMPI r3, 0
+    JEQ mode_priv
+    LI r1, s_group
+    CALL u_puts
+    JMP mode_shared
+mode_priv:
     LI r3, 8
     AND r3, r9, r3
     CMPI r3, 0
@@ -245,6 +253,7 @@ s_to:      .asciz "enlace a "
 s_priv:    .asciz ", privado"
 s_shared:  .asciz ", compartido"
 s_lent:    .asciz ", prestado"
+s_group:   .asciz ", del grupo"
 s_user:    .asciz "usuario "
 s_users:   .asciz "/usuarios"
     .align 4

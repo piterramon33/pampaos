@@ -100,7 +100,7 @@
 .equ SYS_SETUID, 57   ; r1 = usuario: el proceso (y los que lance) pasan a serlo. Solo el sistema, y no hay vuelta; 0 o -1
 .equ SYS_CHOWN, 58    ; r1 = ruta, r2 = usuario: le cambia el dueno a un archivo o una carpeta. Solo el sistema; 0 o -1
 .equ SYS_CHMOD, 59    ; r1 = ruta, r2 = 0 comun (los demas leen y no cambian), 1 privado (los demas ni leen ni entran),
-                      ; 2 compartido (los demas tambien cambian), o -1 para preguntar: devuelve como quedo, o -1.
+                      ; 2 compartido (los demas tambien cambian), 3 del grupo del dueno, o -1 para preguntar: devuelve como quedo, o -1.
                       ; Lo cambia el dueno o el sistema
 .equ SYS_OWNER, 60    ; r1 = ruta: devuelve el dueno, mas 8 si es privado o 16 si es compartido; o -1
 .equ SYS_SYMLINK, 61  ; r1 = destino (una ruta, de hasta 63 letras; no hace falta que exista), r2 = ruta nueva: crea un
@@ -108,6 +108,10 @@
                       ; carpetas, y puede quedar roto. Un destino sin barra adelante sale de la carpeta del enlace.
                       ; Borrar y renombrar trabajan sobre el enlace; lo demas lo sigue (hasta 8 por llamada)
 .equ SYS_READLINK, 62 ; r1 = ruta de un enlace por ruta, r2 = bufer de 64 bytes: deja el destino y devuelve su largo; o -1
+.equ SYS_GROUP, 65    ; r1 = usuario (1 a 7), r2 = grupo (0 ninguno, 1 a 7) o -1 para preguntar: devuelve el grupo de ese
+                      ; usuario, o -1. Cada usuario esta en un grupo o en ninguno; solo el sistema lo cambia. Un archivo
+                      ; con SYS_CHMOD en 3 es del grupo de su dueno: lo leen y lo cambian los de ese grupo, y nadie mas.
+                      ; SYS_OWNER suma 64 (y 8) si es del grupo
 .equ SYS_CALLER, 63   ; devuelve el usuario del proceso que lanzo a este
 .equ SYS_LEND, 64     ; r1 = ruta de un archivo, r2 = 1 lo presta, 0 deja de prestarlo, -1 pregunta: devuelve como quedo, o -1.
                       ; Un programa prestado corre con el usuario de su dueno y no con el de quien lo lanza (SYS_CALLER le

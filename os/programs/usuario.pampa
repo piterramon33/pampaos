@@ -53,6 +53,7 @@ func principal(args) {
     escribir("usuario: no hay lugar para mas (son siete)\n");
     devolver;
   }
+  grupo(n, 0);    // el numero puede haber sido de otro: empieza sin grupo
   fd = abrir("/usuarios", 2);
   si (fd < 0) {
     escribir("usuario: no se pudo escribir el archivo /usuarios\n");
