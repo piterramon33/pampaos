@@ -35,7 +35,7 @@ export const SITE = ['index.htm', 'red.htm', 'pampa.htm'];
 // Sus fuentes están en os/paquetes/: los de "pampa" se compilan y los de
 // "text" se copian tal cual.
 export const PACKAGES = [
-  { name: 'texto', version: 2, needs: [], pampa: ['cabeza', 'buscar'], text: [] },
+  { name: 'texto', version: 3, needs: [], pampa: ['cabeza', 'buscar'], text: [] },
   { name: 'juegos', version: 1, needs: [], pampa: ['piedra'], text: [] },
   { name: 'manual', version: 1, needs: ['texto'], pampa: [], text: ['manual.txt'] },
 ];

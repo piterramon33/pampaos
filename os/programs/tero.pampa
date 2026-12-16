@@ -193,7 +193,7 @@ func principal(arg) {
   inicio = 1;
   si (byte(arg, 0) == 'd') { inicio = 6; }
   si (m_iniciar(33) < 0) {
-    escribir("tero: la pantalla o el mando estan ocupados por otro programa\n");
+    codigo(1); escribir("tero: la pantalla o el mando estan ocupados por otro programa\n");
     devolver;
   }
   escribir("tero: flechas o WASD mueven, espacio vuela, Esc sale\n");

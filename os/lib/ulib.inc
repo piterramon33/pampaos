@@ -7,6 +7,15 @@ u_puts:
     SYSCALL
     RET
 
+; u_fail: muestra el error que apunta r1 y deja en 1 el codigo de salida.
+u_fail:
+    PUSH r1
+    LI r1, 1
+    LI r0, SYS_CODE
+    SYSCALL
+    POP r1
+    JMP u_puts
+
 ; u_putc: muestra el carácter en r1.
 u_putc:
     LI r0, SYS_PUTC

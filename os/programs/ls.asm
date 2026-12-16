@@ -10,7 +10,7 @@
     CMPI r0, 0
     JEQ list
     LI r1, s_missing
-    CALL u_puts
+    CALL u_fail
     JMP done
 list:
     LI r8, 0                  ; r8 = indice en el directorio

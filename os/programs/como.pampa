@@ -27,16 +27,16 @@ func principal(args) {
   }
   ponerbyte(quien, n, 0);
   si (n == 0 || (byte(args, i) != 0 && byte(args, i) != ' ')) {
-    escribir("uso: como USUARIO [ORDEN]\n");
+    codigo(1); escribir("uso: como USUARIO [ORDEN]\n");
     devolver;
   }
   u = u_numero(quien);
   si (u < 0) {
-    escribir("como: no existe ese usuario (se crean con: usuario NOMBRE)\n");
+    codigo(1); escribir("como: no existe ese usuario (se crean con: usuario NOMBRE)\n");
     devolver;
   }
   si (usuario() != 0) {
-    escribir("como: este programa tiene que estar prestado por el sistema\n");
+    codigo(1); escribir("como: este programa tiene que estar prestado por el sistema\n");
     devolver;
   }
   // como es un programa prestado: corre con el usuario del sistema. Al
@@ -44,11 +44,11 @@ func principal(args) {
   si (llamador() != 0) {
     c_cargar();
     si (c_linea(u) < 0) {
-      escribir("como: ese usuario no tiene clave: solo el sistema pasa a serlo\n");
+      codigo(1); escribir("como: ese usuario no tiene clave: solo el sistema pasa a serlo\n");
       devolver;
     }
     si (por_tuberia(0)) {
-      escribir("como: la clave se escribe en el teclado\n");
+      codigo(1); escribir("como: la clave se escribe en el teclado\n");
       devolver;
     }
     escribir("clave de ");
@@ -57,18 +57,18 @@ func principal(args) {
     c_leer(cl, 31, 0);
     si (c_verifica(u, cl) == 0) {
       dormir(1000);
-      escribir("como: no es esa\n");
+      codigo(1); escribir("como: no es esa\n");
       devolver;
     }
   }
   si (ser_usuario(u) < 0) {
-    escribir("como: no se pudo cambiar de usuario\n");
+    codigo(1); escribir("como: no se pudo cambiar de usuario\n");
     devolver;
   }
   mientras (byte(args, i) == ' ') { i = i + 1; }
   si (byte(args, i) == 0) {
     si (por_tuberia(0) || por_tuberia(1)) {
-      escribir("como: una shell no va en una tuberia\n");
+      codigo(1); escribir("como: una shell no va en una tuberia\n");
       devolver;
     }
     u_nombre(u, nombre);
@@ -85,8 +85,9 @@ func principal(args) {
     p = ejecutar(programa, args + i);
   }
   si (p < 0) {
-    escribir("como: no existe ese programa\n");
+    codigo(1); escribir("como: no existe ese programa\n");
     devolver;
   }
   esperar(p);
+  codigo(codigo_de(p));   // el de la orden es el de como
 }

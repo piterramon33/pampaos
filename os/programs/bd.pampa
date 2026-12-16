@@ -191,7 +191,7 @@ func gfila(ptrs, n) {
 // Abre la tabla y lee sus columnas. Devuelve 1 si se pudo.
 func tabla(nombre) {
   var i = largo(nombre);
-  si (i == 0 || i > 16) { escribir("bd: el nombre de una tabla lleva de 1 a 16 letras\n"); devolver 0; }
+  si (i == 0 || i > 16) { codigo(1); escribir("bd: el nombre de una tabla lleva de 1 a 16 letras\n"); devolver 0; }
   ponerbyte(nt, i, '.');
   ponerbyte(nt, i + 1, 'b');
   ponerbyte(nt, i + 2, 'd');
@@ -209,7 +209,7 @@ func tabla(nombre) {
 // Como "tabla", pero avisa si no existe.
 func usar(nombre) {
   si (tabla(nombre) == 0) {
-    si (largo(nombre) > 0 && largo(nombre) < 17) { decir("bd: no existe la tabla ", nombre, "\n"); }
+    si (largo(nombre) > 0 && largo(nombre) < 17) { codigo(1); decir("bd: no existe la tabla ", nombre, "\n"); }
     devolver 0;
   }
   devolver 1;
@@ -221,7 +221,7 @@ func columna(nombre) {
     si (igual(cn[i], nombre)) { devolver i; }
     i = i + 1;
   }
-  decir("bd: la tabla no tiene una columna ", nombre, "\n");
+  codigo(1); decir("bd: la tabla no tiene una columna ", nombre, "\n");
   devolver -1;
 }
 
@@ -230,7 +230,7 @@ func donde() {
   var w = palabra();
   wc = -1;
   si (byte(w, 0) == 0) { devolver 1; }
-  si (igual(w, "donde") == 0) { decir("bd: no entiendo \"", w, "\"; ahi puede ir: donde COL = VALOR\n"); devolver 0; }
+  si (igual(w, "donde") == 0) { codigo(1); decir("bd: no entiendo \"", w, "\"; ahi puede ir: donde COL = VALOR\n"); devolver 0; }
   wc = columna(palabra());
   si (wc < 0) { devolver 0; }
   w = palabra();
@@ -241,9 +241,9 @@ func donde() {
   si (igual(w, ">")) { wop = 4; }
   si (igual(w, "<=")) { wop = 5; }
   si (igual(w, ">=")) { wop = 6; }
-  si (wop == 0) { escribir("bd: las comparaciones son = != < > <= >=\n"); devolver 0; }
+  si (wop == 0) { codigo(1); escribir("bd: las comparaciones son = != < > <= >=\n"); devolver 0; }
   wv = palabra();
-  si (sin) { escribir("bd: falta el valor de la condicion (uno vacio se escribe \"\")\n"); devolver 0; }
+  si (sin) { codigo(1); escribir("bd: falta el valor de la condicion (uno vacio se escribe \"\")\n"); devolver 0; }
   devolver 1;
 }
 
@@ -331,9 +331,9 @@ func terminar(n, texto) {
     mal = 1;
   }
   borrar("bd.tmp");
-  si (n < 0) { escribir("bd: la tabla esta danada\n"); devolver; }
-  si (largo_mal) { escribir("bd: no entra: una fila ocupa hasta 250 letras. La tabla quedo como estaba.\n"); devolver; }
-  escribir("bd: no se pudo guardar (disco lleno?). La tabla quedo como estaba.\n");
+  si (n < 0) { codigo(1); escribir("bd: la tabla esta danada\n"); devolver; }
+  si (largo_mal) { codigo(1); escribir("bd: no entra: una fila ocupa hasta 250 letras. La tabla quedo como estaba.\n"); devolver; }
+  codigo(1); escribir("bd: no se pudo guardar (disco lleno?). La tabla quedo como estaba.\n");
 }
 
 func hacer(orden) {
@@ -341,7 +341,7 @@ func hacer(orden) {
   var t;
   var n;
   var e[6];
-  si (revisar(orden) == 0) { escribir("bd: quedo una comilla sin cerrar\n"); devolver; }
+  si (revisar(orden) == 0) { codigo(1); escribir("bd: quedo una comilla sin cerrar\n"); devolver; }
   p = orden;
   w = palabra();
   t = palabra();
@@ -361,11 +361,11 @@ func hacer(orden) {
   }
 
   si (igual(w, "crear")) {
-    si (tabla(t)) { cerrar(rfd); rfd = -1; decir("bd: ya existe la tabla ", t, "\n"); devolver; }
+    si (tabla(t)) { cerrar(rfd); rfd = -1; codigo(1); decir("bd: ya existe la tabla ", t, "\n"); devolver; }
     si (largo(t) == 0 || largo(t) > 16) { devolver; }
     n = 0;
     mientras (hay() && n < 9) { nv[n] = palabra(); n = n + 1; }
-    si (n < 1 || n > 8) { escribir("bd: una tabla tiene de 1 a 8 columnas\n"); devolver; }
+    si (n < 1 || n > 8) { codigo(1); escribir("bd: una tabla tiene de 1 a 8 columnas\n"); devolver; }
     empezar(nv, n);
     terminar(n, "tabla creada, columnas: ");
     devolver;
@@ -379,12 +379,12 @@ func hacer(orden) {
   // De aca en mas la tabla esta abierta: todos los caminos la cierran.
 
   si (ncol == 0 && igual(w, "tirar") == 0) {
-    escribir("bd: la tabla esta danada\n");
+    codigo(1); escribir("bd: la tabla esta danada\n");
   } sino si (igual(w, "agregar")) {
     n = 0;
     mientras (hay() && n < 9) { nv[n] = palabra(); n = n + 1; }
     si (n != ncol) {
-      escribir("bd: esa tabla lleva ");
+      codigo(1); escribir("bd: esa tabla lleva ");
       escribir_num(ncol);
       escribir(" valores por fila\n");
     } sino {
@@ -398,18 +398,18 @@ func hacer(orden) {
   } sino si (igual(w, "tirar")) {
     cerrar(rfd);
     rfd = -1;
-    si (borrar(nt) < 0) { escribir("bd: no se pudo borrar la tabla\n"); devolver; }
+    si (borrar(nt) < 0) { codigo(1); escribir("bd: no se pudo borrar la tabla\n"); devolver; }
     decir("tabla ", t, " borrada\n");
     devolver;
   } sino si (igual(w, "cambiar")) {
     sc = columna(palabra());
     si (sc >= 0) {
       si (igual(palabra(), "=") == 0) {
-        escribir("bd: se escribe: cambiar TABLA COL = VALOR donde ...\n");
+        codigo(1); escribir("bd: se escribe: cambiar TABLA COL = VALOR donde ...\n");
       } sino {
         sv = palabra();
         si (sin) {
-          escribir("bd: falta el valor nuevo (uno vacio se escribe \"\")\n");
+          codigo(1); escribir("bd: falta el valor nuevo (uno vacio se escribe \"\")\n");
         } sino si (donde()) {
           empezar(cn, ncol);
           terminar(recorrer(4), "filas cambiadas: ");
@@ -420,7 +420,7 @@ func hacer(orden) {
   } sino si (igual(w, "borrar")) {
     si (donde()) {
       si (wc < 0) {
-        escribir("bd: falta decir cuales: borrar TABLA donde COL = VALOR (o: tirar TABLA)\n");
+        codigo(1); escribir("bd: falta decir cuales: borrar TABLA donde COL = VALOR (o: tirar TABLA)\n");
       } sino {
         empezar(cn, ncol);
         terminar(recorrer(3), "filas borradas: ");
@@ -430,7 +430,7 @@ func hacer(orden) {
   } sino si (igual(w, "contar")) {
     si (donde()) {
       n = recorrer(0);
-      si (n < 0) { escribir("bd: la tabla esta danada\n"); } sino { escribir_num(n); escribir("\n"); }
+      si (n < 0) { codigo(1); escribir("bd: la tabla esta danada\n"); } sino { escribir_num(n); escribir("\n"); }
     }
   } sino si (igual(w, "ver")) {
     si (donde()) {
@@ -442,7 +442,7 @@ func hacer(orden) {
       cerrar(rfd);
       tabla(t);
       si (n < 0) {
-        escribir("bd: la tabla esta danada\n");
+        codigo(1); escribir("bd: la tabla esta danada\n");
       } sino {
         mostrar(cn);
         recorrer(2);
@@ -452,7 +452,7 @@ func hacer(orden) {
       }
     }
   } sino {
-    decir("bd: no conozco la orden ", w, "\n");
+    codigo(1); decir("bd: no conozco la orden ", w, "\n");
   }
   si (rfd >= 0) { cerrar(rfd); }
   rfd = -1;
@@ -464,7 +464,7 @@ func principal(args) {
   // El shell corta el renglon en 62 letras sin avisar. Una orden que llega
   // justo hasta ahi puede estar cortada: mejor no hacerla.
   si (largo(args) >= 59) {
-    escribir("bd: esa orden es muy larga para el shell y puede haber llegado cortada.\n");
+    codigo(1); escribir("bd: esa orden es muy larga para el shell y puede haber llegado cortada.\n");
     escribir("Entra con \"bd\" y escribila ahi.\n");
     devolver;
   }

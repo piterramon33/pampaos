@@ -148,7 +148,7 @@ func gcab(fd, n, bytes, s, k) {
 }
 
 func roto() {
-  escribir("vc: el historial esta danado\n");
+  codigo(1); escribir("vc: el historial esta danado\n");
   devolver -1;
 }
 
@@ -262,10 +262,10 @@ func guardar(nombre) {
   var r;
   var n = 0;
   var total = 0;
-  si (byte(p, 0) == 0) { escribir("vc: falta el mensaje\n"); devolver; }
+  si (byte(p, 0) == 0) { codigo(1); escribir("vc: falta el mensaje\n"); devolver; }
   // Cuanto mide el archivo.
   f = abrir(nombre, 0);
-  si (f < 0) { escribir("vc: no existe ese archivo\n"); devolver; }
+  si (f < 0) { codigo(1); escribir("vc: no existe ese archivo\n"); devolver; }
   r = leer(f, buf, 256);
   mientras (r > 0) { total = total + r; r = leer(f, buf, 256); }
   cerrar(f);
@@ -281,7 +281,7 @@ func guardar(nombre) {
   }
 
   out = abrir("vc.tmp", 1);
-  si (out < 0) { escribir("vc: no se pudo crear vc.tmp\n"); devolver; }
+  si (out < 0) { codigo(1); escribir("vc: no se pudo crear vc.tmp\n"); devolver; }
   // Copia las versiones anteriores y agrega la nueva al final.
   h = abrir(hist, 0);
   si (h >= 0) {
@@ -306,7 +306,7 @@ func guardar(nombre) {
   si (mal == 0) { si (renombrar("vc.tmp", hist) < 0) { mal = 1; } }
   si (mal) {
     borrar("vc.tmp");
-    escribir("vc: no se pudo guardar (disco lleno?). El historial quedo como estaba.\n");
+    codigo(1); escribir("vc: no se pudo guardar (disco lleno?). El historial quedo como estaba.\n");
     devolver;
   }
   escribir("version ");
@@ -325,7 +325,7 @@ func principal(args) {
   nombre = palabra();
   n = largo(nombre);
   si (n == 0 || n > 16) {
-    escribir("uso: vc guardar ARCHIVO mensaje | vc historia ARCHIVO\n");
+    codigo(1); escribir("uso: vc guardar ARCHIVO mensaje | vc historia ARCHIVO\n");
     escribir("     vc ver|volver|dif ARCHIVO [N]   (nombre de hasta 16 letras)\n");
     devolver;
   }
@@ -356,10 +356,10 @@ func principal(args) {
   }
 
   n = anum(palabra());
-  si (n < 0) { escribir("vc: el numero de version no vale\n"); devolver; }
+  si (n < 0) { codigo(1); escribir("vc: el numero de version no vale\n"); devolver; }
   r = buscar(n);
   si (r < 0) { devolver; }
-  si (r == 0) { escribir("vc: no hay esa version\n"); devolver; }
+  si (r == 0) { codigo(1); escribir("vc: no hay esa version\n"); devolver; }
 
   si (igual(orden, "ver")) {
     si (pasar(h, -2, vlen) == 0) { roto(); }
@@ -378,7 +378,7 @@ func principal(args) {
     si (mal == 0) { si (renombrar("vc.tmp", nombre) < 0) { mal = 1; } }
     si (mal) {
       borrar("vc.tmp");
-      escribir("vc: no se pudo. El archivo quedo como estaba.\n");
+      codigo(1); escribir("vc: no se pudo. El archivo quedo como estaba.\n");
       devolver;
     }
     escribir(nombre);
@@ -388,5 +388,5 @@ func principal(args) {
     devolver;
   }
   cerrar(h);
-  escribir("vc: no conozco esa orden\n");
+  codigo(1); escribir("vc: no conozco esa orden\n");
 }

@@ -66,7 +66,7 @@ func error(texto) {
 
 func anotar(total, texto) {
   si (callado) { devolver; }
-  escribir("servidor: ");
+  codigo(1); escribir("servidor: ");
   escribir_num(cli / 256);
   escribir(" pidio ");
   escribir(ruta);
@@ -124,7 +124,7 @@ func principal(args) {
   var n;
   callado = igual(args, "callado");
   si (yo < 0) {
-    escribir("servidor: no pude abrir el puerto 80 (hay otro servidor, o no hay red)\n");
+    codigo(1); escribir("servidor: no pude abrir el puerto 80 (hay otro servidor, o no hay red)\n");
     devolver;
   }
   escribir("servidor: atendiendo en p://");

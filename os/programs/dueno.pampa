@@ -19,19 +19,19 @@ func principal(args) {
   ponerbyte(ruta, n, 0);
   mientras (byte(args, i) == ' ') { i = i + 1; }
   si (n == 0) {
-    escribir("uso: dueno ARCHIVO [USUARIO]\n");
+    codigo(1); escribir("uso: dueno ARCHIVO [USUARIO]\n");
     devolver;
   }
   si (byte(args, i) != 0) {
     u = u_numero(args + i);
     si (u < 0) {
-      escribir("dueno: no existe ese usuario\n");
+      codigo(1); escribir("dueno: no existe ese usuario\n");
       devolver;
     }
     si (cambiar_dueno(ruta, u) < 0) {
-      escribir("dueno: no se pudo (no existe, o no sos el sistema)\n");
+      codigo(1); escribir("dueno: no se pudo (no existe, o no sos el sistema)\n");
     }
     devolver;
   }
-  si (u_mostrar(ruta) < 0) { escribir("dueno: no existe\n"); }
+  si (u_mostrar(ruta) < 0) { codigo(1); escribir("dueno: no existe\n"); }
 }

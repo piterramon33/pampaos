@@ -9,11 +9,11 @@
     CMPI r0, 0
     JEQ exit
     LI r1, s_failed
-    CALL u_puts
+    CALL u_fail
     JMP exit
 usage:
     LI r1, s_usage
-    CALL u_puts
+    CALL u_fail
 exit:
     LI r0, SYS_EXIT
     SYSCALL

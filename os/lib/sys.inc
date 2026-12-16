@@ -117,5 +117,9 @@
                       ; Un programa prestado corre con el usuario de su dueno y no con el de quien lo lanza (SYS_CALLER le
                       ; dice quien fue). Solo el sistema lo cambia; escribirlo o cambiarle el dueno le saca la marca.
                       ; SYS_OWNER suma 32 si esta prestado
+.equ SYS_CODE, 66     ; r1 = 0 a 255: el codigo con el que va a terminar este proceso (0, el de siempre, es que anduvo
+                      ; bien); 0 o -1. El kernel pone 128 si termina por una falla, 129 si lo termina otro y 130 con Ctrl+C
+.equ SYS_CHILD, 67    ; r1 = pid de un proceso que uno lanzo y ya termino: devuelve su codigo, o -1 si sigue corriendo
+.equ SYS_INTR, 68     ; devuelve 1 si se apreto Ctrl+C desde la ultima vez que se pregunto (solo le llega a una shell)
 .equ SYS_RMTREE, 49   ; r1 = ruta: borra una carpeta con todo lo que tiene adentro (o un archivo, como SYS_UNLINK); 0 o -1.
                       ; No borra nada si adentro hay un archivo abierto o un proceso parado; la raiz no se puede nombrar

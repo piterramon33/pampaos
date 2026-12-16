@@ -1,0 +1,259 @@
+// Códigos de salida (SYS_CODE, SYS_CHILD, $?) y guiones con condiciones,
+// bucles y argumentos: si ORDEN / sino / fin, mientras ORDEN / fin,
+// correr ARCHIVO ARGS con $1..$9, existe y igual, y Ctrl+C que corta el guion.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as pfs from '../src/pfs.js';
+import { boot } from './helpers.js';
+
+const LONG = 900_000_000;
+const HOLA = 'Hola desde un proceso de usuario de PampaOS.\n';
+const IDLE = /^ {2}PID {2}ESTADO {6}PROGRAMA\n {2}0 {4}listo {7}idle\n {2}1 {4}ejecutando {2}sh\n$/;
+const bytes = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+const text = (data) => data && String.fromCharCode(...data);
+
+// sale N: termina con el código N.
+const SALE = 'func principal(args) { var n = 0; var i = 0; mientras (byte(args, i) >= 48 && byte(args, i) <= 57) { n = n * 10 + byte(args, i) - 48; i = i + 1; } codigo(n); }';
+const MAL = 'func principal(args) { escribir_num(codigo(256)); escribir(" "); escribir_num(codigo(0 - 1)); escribir(" "); escribir_num(codigo_de(9)); escribir(" "); escribir_num(codigo_de(pid())); escribir("\\n"); }';
+
+async function machine(files = {}, options = {}) {
+  const m = await boot({
+    ...options,
+    pampa: { sale: SALE, mal: MAL, ...options.pampa },
+    prepare: (d) => { for (const [name, data] of Object.entries(files)) pfs.write(d, name, bytes(data)); },
+  });
+  m.file = (name) => { while (!m.cpu.diskSettled) m.cpu.run(97); return text(pfs.read(m.disk, name)); };
+  m.run = (line) => m.command(line, LONG).slice(line.length + 1).replace(/(\/\S* )?pampa> $/, '');
+  // El código que dejó la última orden, visto como lo ve un guion.
+  m.code = () => { m.run('escribir codigo $?'); return Number(m.file('codigo')); };
+  m.start = (line) => { m.mark = m.out.length; for (const ch of line + '\n') m.cpu.pushKey(ch.charCodeAt(0)); m.cpu.run(20_000_000); };
+  m.clean = () => assert.match(m.run('ps'), IDLE);
+  return m;
+}
+
+test('cada orden deja su código de salida en $?: 0 bien, 1 un error, 127 si no existe, 128 una falla', async () => {
+  const m = await machine({ nota: 'hola\n' });
+  const after = (line) => { m.run(line); return m.code(); };
+  assert.equal(m.code(), 0); // al arrancar
+  assert.equal(after('hola'), 0);
+  assert.equal(after('cat nota'), 0);
+  assert.equal(after('cat nada'), 1);
+  assert.equal(after('cat'), 1); // el uso también es un error
+  assert.equal(after('ls nada'), 1);
+  assert.equal(after('rm nada'), 1);
+  assert.equal(after('cp nada x'), 1);
+  assert.equal(after('mkdir nota'), 1);
+  assert.equal(after('wc nada'), 1);
+  assert.equal(after('parche nada 0 x'), 1);
+  assert.equal(after('noexiste'), 127);
+  assert.equal(after('crash'), 128);
+  for (const n of [0, 3, 42, 255]) assert.equal(after(`sale ${n}`), n);
+  // las órdenes del shell también
+  assert.equal(after('cd nada'), 1);
+  assert.equal(after('cd /'), 0);
+  assert.equal(after('matar 7'), 1);
+  assert.equal(after('correr nada'), 1);
+  assert.equal(after('x=1'), 0);
+  assert.equal(after('hola | | wc'), 1);
+  assert.equal(after('wc < nada'), 1);
+  assert.equal(after('bg noexiste'), 127);
+  // un renglón en blanco o un comentario no lo cambian
+  m.run('cat nada');
+  m.run('');
+  m.run('   ');
+  m.run('# nada');
+  assert.equal(m.code(), 1);
+  // en una tubería cuenta el último programa
+  assert.equal(after('cat nada | wc'), 0);
+  assert.equal(after('hola | sale 5'), 5);
+  assert.equal(after('hola > copia'), 0);
+  // a través de como, el de la orden
+  m.run('usuario ana');
+  assert.equal(after('como ana cat nada'), 1);
+  assert.equal(after('como ana sale 7'), 7);
+  assert.equal(after('como ana hola'), 0);
+  assert.equal(after('como nadie hola'), 1);
+  // la llamada misma rechaza un código o un número de proceso que no valen
+  assert.equal(m.run('mal'), '-1 -1 -1 0\n');
+  // buscar: 1 si no encontró nada, para usarlo en un si
+  assert.equal(after('paq instalar texto'), 0);
+  assert.equal(after('buscar hola nota'), 0);
+  assert.equal(after('buscar chau nota'), 1);
+});
+
+test('un programa terminado por otro deja 129, y uno cortado con Ctrl+C deja 130', async () => {
+  const CHK = 'func principal(args) { var p = ejecutar("bucle", ""); dormir(300); matar(p); esperar(p); escribir_num(codigo_de(p)); escribir("\\n"); }';
+  const m = await machine({ g: 'bucle\nescribir sigue ya\n' }, { pampa: { chk: CHK } });
+  assert.equal(m.run('chk'), '129\n');
+  m.start('bucle');
+  m.cpu.pushKey(3);
+  m.until((s) => s.endsWith('pampa> '), LONG);
+  assert.equal(m.code(), 130);
+  // en un guion, Ctrl+C corta el programa y también el guion
+  m.start('correr g');
+  m.cpu.pushKey(3);
+  assert.match(m.until((s) => s.endsWith('pampa> '), LONG), /\^C\ncorrer: cortado con Ctrl\+C\npampa> $/);
+  assert.equal(m.file('sigue'), null);
+  assert.equal(m.code(), 130);
+  assert.equal(m.run('rm g'), ''); // el guion quedó cerrado
+  m.clean();
+});
+
+test('si, sino y fin: se ejecuta una parte o la otra, y lo de la parte salteada no corre ni se expande', async () => {
+  const guion = [
+    '# elige',
+    'si existe nota',
+    '  escribir r1 hay nota',
+    'sino',
+    '  escribir r1 no hay',
+    '  saltado=si',
+    'fin',
+    'si existe nada',
+    '  escribir r2 mal',
+    '  otro=si',
+    '  cat $otro',
+    'sino',
+    '  escribir r2 bien',
+    'fin',
+    'si no existe nada',
+    '  escribir r3 negado',
+    'fin',
+    'si cat nada',
+    'fin',
+    'escribir r4 despues $?',
+    'si igual a a',
+    '  si igual a b',
+    '    escribir r5 mal',
+    '    si hola',
+    '      escribir r5 peor',
+    '    fin',
+    '  sino',
+    '    si igual b b',
+    '      escribir r5 adentro',
+    '    fin',
+    '  fin',
+    'fin',
+  ].join('\n');
+  const m = await machine({ nota: 'x', guion });
+  assert.equal(m.run('correr guion'), 'no existe ese archivo\n'); // el cat de la condición
+  assert.equal(m.file('r1'), 'hay nota\n');
+  assert.equal(m.file('r2'), 'bien\n');
+  assert.equal(m.file('r3'), 'negado\n');
+  assert.equal(m.file('r4'), 'despues 1\n'); // el fin no cambia $?: queda el de la condición
+  assert.equal(m.file('r5'), 'adentro\n');
+  assert.equal(m.run('vars'), ''); // las asignaciones salteadas no corrieron
+  // y el shell sigue normal después
+  assert.equal(m.run('hola'), HOLA);
+  m.clean();
+});
+
+test('mientras repite mientras la condición se cumpla, también en un guion con fin de renglón de Windows', async () => {
+  const cuenta = ['x=', 'mientras no igual $x 11111', '  x=1$x', '  hola >> salida', 'fin', 'escribir fin $x'].join('\n');
+  const crlf = ['n=', 'mientras no igual $n ...', 'n=.$n', 'fin', 'escribir fin2 $n', ''].join('\r\n');
+  const nunca = 'mientras existe nada\n  escribir r_mal x\nfin\nescribir bien x\n';
+  const anidado = ['a=', 'mientras no igual $a ..', '  a=.$a', '  b=', '  mientras no igual $b ...', '    b=.$b', '    hola >> r_cuenta', '  fin', 'fin'].join('\n');
+  const m = await machine({ cuenta, crlf, nunca, anidado });
+  assert.equal(m.run('correr cuenta'), '');
+  assert.equal(m.file('fin'), '11111\n');
+  assert.equal(m.file('salida'), HOLA.repeat(5));
+  assert.equal(m.run('correr crlf'), '');
+  assert.equal(m.file('fin2'), '...\n');
+  assert.equal(m.run('correr nunca'), '');
+  assert.equal(m.file('r_mal'), null);
+  assert.equal(m.file('bien'), 'x\n');
+  assert.equal(m.run('correr anidado'), '');
+  assert.equal(m.file('r_cuenta'), HOLA.repeat(6));
+  m.clean();
+});
+
+test('correr ARCHIVO ARGS: $1 a $9 son los argumentos; fuera de un guion, $1 queda como está', async () => {
+  const m = await machine({ args: 'escribir salida [$1] [$2] [$3] [$9]\nsi igual $1 ana\n  escribir saludo hola $1\nfin\n' });
+  assert.equal(m.run('correr args ana  beto'), '');
+  assert.equal(m.file('salida'), '[ana] [beto] [] []\n');
+  assert.equal(m.file('saludo'), 'hola ana\n');
+  assert.equal(m.run('correr args'), '');
+  assert.equal(m.file('salida'), '[] [] [] []\n');
+  assert.equal(m.run('correr args 1 2 3 4 5 6 7 8 9 10'), '');
+  assert.equal(m.file('salida'), '[1] [2] [3] [9]\n');
+  assert.equal(m.run('escribir f $1 $5'), '');
+  assert.equal(m.file('f'), '$1 $5\n');
+  // las variables entran a los argumentos
+  assert.equal(m.run('quien=carla'), '');
+  assert.equal(m.run('correr args $quien'), '');
+  assert.equal(m.file('saludo'), 'hola ana\n');
+  assert.equal(m.file('salida'), '[carla] [] [] []\n');
+});
+
+test('existe e igual sirven de condiciones y no muestran nada', async () => {
+  const m = await machine({ nota: 'x' });
+  m.run('mkdir docs');
+  for (const [line, code] of [['existe nota', 0], ['existe docs', 0], ['existe nada', 1], ['existe docs/nada', 1], ['igual a a', 0], ['igual a b', 1], ['igual a', 1], ['igual', 0]]) {
+    assert.equal(m.run(line), '', line);
+    assert.equal(m.code(), code, line);
+  }
+  assert.equal(m.run('existe'), 'uso: existe RUTA (para un si o un mientras)\n');
+  assert.equal(m.code(), 1);
+});
+
+test('un bloque mal armado corta el guion con un aviso, y el shell queda como siempre', async () => {
+  const m = await machine({
+    sinfin: 'si igual a a\n  escribir r1 x\n',
+    sinfin2: 'si igual a b\n  escribir r2 x\n',
+    sino: 'sino\nescribir r3 x\n',
+    fin: 'fin\nescribir r4 x\n',
+    vacio: 'si\nescribir r5 x\n',
+    hondo: `${'si igual a a\n'.repeat(9)}escribir r6 x\n${'fin\n'.repeat(9)}`,
+    ocho: `${'si igual a a\n'.repeat(8)}escribir r7 x\n${'fin\n'.repeat(8)}`,
+  });
+  assert.equal(m.run('correr sinfin'), 'correr: falta un fin\n');
+  assert.equal(m.file('r1'), 'x\n');
+  assert.equal(m.run('correr sinfin2'), 'correr: falta un fin\n');
+  assert.equal(m.run('hola'), HOLA); // no quedó salteando lo que se escribe
+  assert.equal(m.run('correr sino'), 'correr: un sino sin su si\n');
+  assert.equal(m.file('r3'), null);
+  assert.equal(m.run('correr fin'), 'correr: un fin sin su si ni su mientras\n');
+  assert.equal(m.run('correr vacio'), 'correr: falta la orden despues de si o mientras\n');
+  assert.equal(m.run('correr hondo'), 'correr: hay mas de 8 bloques uno adentro de otro\n');
+  assert.equal(m.file('r6'), null);
+  assert.equal(m.run('correr ocho'), '');
+  assert.equal(m.file('r7'), 'x\n');
+  assert.equal(m.code(), 0);
+  // escritos en el teclado no hacen nada
+  for (const w of ['si hola', 'sino', 'fin', 'mientras hola']) assert.equal(m.run(w), 'si, sino, mientras y fin van en un guion: escribilo en un archivo y correr ARCHIVO\n', w);
+  assert.equal(m.run('sinonimo'), 'no existe ese comando o programa\n'); // solo la palabra sola
+  for (const g of ['sinfin', 'sino', 'fin', 'hondo']) assert.equal(m.run(`rm ${g}`), '', g);
+  m.clean();
+});
+
+test('Ctrl+C corta un mientras que no termina, y uno apretado antes no corta el guion que viene', async () => {
+  const m = await machine({ eterno: 'mientras igual a a\nfin\n', espera: 'mientras igual a a\n  bucle\nfin\n', bien: 'hola\nescribir llego x\n' });
+  m.start('correr eterno');
+  m.cpu.pushKey(3);
+  assert.match(m.until((s) => s.endsWith('pampa> '), LONG), /correr: cortado con Ctrl\+C\npampa> $/);
+  assert.equal(m.code(), 130);
+  assert.equal(m.run('rm eterno'), '');
+  m.start('correr espera');
+  m.cpu.pushKey(3);
+  assert.match(m.until((s) => s.endsWith('pampa> '), LONG), /\^C\ncorrer: cortado con Ctrl\+C\npampa> $/);
+  m.clean();
+  // un Ctrl+C en el indicador no queda guardado para el guion siguiente
+  m.cpu.pushKey(3);
+  m.cpu.run(2_000_000);
+  assert.equal(m.run('correr bien'), HOLA);
+  assert.equal(m.file('llego'), 'x\n');
+});
+
+test('en una shell abierta con como, Ctrl+C corta su guion y no la saca', async () => {
+  const m = await machine({ eterno: 'mientras igual a a\nfin\n' });
+  m.run('usuario ana');
+  m.mark = m.out.length;
+  for (const ch of 'como ana\n') m.cpu.pushKey(ch.charCodeAt(0));
+  m.until((s) => s.endsWith('ana> '), LONG);
+  m.start('correr eterno');
+  m.cpu.pushKey(3);
+  assert.match(m.until((s) => s.endsWith('ana> '), LONG), /correr: cortado con Ctrl\+C\nana> $/);
+  m.mark = m.out.length;
+  for (const ch of 'quien\n') m.cpu.pushKey(ch.charCodeAt(0));
+  assert.equal(m.until((s) => s.endsWith('ana> '), LONG), 'quien\nana\nana> ');
+});

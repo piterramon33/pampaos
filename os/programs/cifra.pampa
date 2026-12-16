@@ -158,7 +158,7 @@ func entrada(nombre) {
 func terminar(salida, bien) {
   volcar();
   cerrar(out);
-  si (mal) { escribir("cifra: no se pudo guardar (el disco esta lleno?)\n"); }
+  si (mal) { codigo(1); escribir("cifra: no se pudo guardar (el disco esta lleno?)\n"); }
   si (bien && !mal && renombrar("cifra.tmp", salida) == 0) { devolver 1; }
   borrar("cifra.tmp");
   devolver 0;
@@ -186,9 +186,9 @@ func cerrar_archivo(nombre, salida) {
   n0 = h_a;
   n1 = h_b;
 
-  si (entrada(nombre) < 0) { escribir("cifra: no existe ese archivo\n"); devolver; }
+  si (entrada(nombre) < 0) { codigo(1); escribir("cifra: no existe ese archivo\n"); devolver; }
   out = abrir("cifra.tmp", 1);
-  si (out < 0) { cerrar(ent); escribir("cifra: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
+  si (out < 0) { cerrar(ent); codigo(1); escribir("cifra: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
   pon('P'); pon('C'); pon('1'); pon('\n');
   pon_palabra(n0);
   pon_palabra(n1);
@@ -222,11 +222,11 @@ func abrir_archivo(nombre, salida) {
     c = sig();
   }
   cerrar(ent);
-  si (total < 20 || !bien) { escribir("cifra: ese archivo no fue cifrado con cifra\n"); devolver; }
+  si (total < 20 || !bien) { codigo(1); escribir("cifra: ese archivo no fue cifrado con cifra\n"); devolver; }
 
-  si (entrada(nombre) < 0) { escribir("cifra: no existe ese archivo\n"); devolver; }
+  si (entrada(nombre) < 0) { codigo(1); escribir("cifra: no existe ese archivo\n"); devolver; }
   out = abrir("cifra.tmp", 1);
-  si (out < 0) { cerrar(ent); escribir("cifra: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
+  si (out < 0) { cerrar(ent); codigo(1); escribir("cifra: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
   sig_palabra();
   n0 = sig_palabra();
   n1 = sig_palabra();
@@ -244,12 +244,12 @@ func abrir_archivo(nombre, salida) {
   si (sig_palabra() != h_b) { bien = 0; }
   cerrar(ent);
   // Con el sello mal no se entrega nada: lo descifrado seria basura.
-  si (!bien) { escribir("cifra: la clave no es esa, o el archivo cambio\n"); }
+  si (!bien) { codigo(1); escribir("cifra: la clave no es esa, o el archivo cambio\n"); }
   si (terminar(salida, bien)) { listo("recuperado: ", total, salida); }
 }
 
 func uso() {
-  escribir("uso: cifra cerrar CLAVE ARCHIVO SALIDA   cifra el archivo\n");
+  codigo(1); escribir("uso: cifra cerrar CLAVE ARCHIVO SALIDA   cifra el archivo\n");
   escribir("     cifra abrir CLAVE ARCHIVO SALIDA    lo recupera\n");
   escribir("La clave es una palabra sin espacios, de hasta 24 letras.\n");
   escribir("Es para aprender: no protege secretos de verdad.\n");
@@ -265,7 +265,7 @@ func principal(args) {
   // El shell corta el renglon en 62 letras sin avisar: una orden que llega
   // justa pudo haber perdido el final de un nombre.
   si (largo(args) >= 56) {
-    escribir("cifra: la orden es muy larga y el shell la pudo haber cortado\n");
+    codigo(1); escribir("cifra: la orden es muy larga y el shell la pudo haber cortado\n");
     devolver;
   }
   mientras (1) {
@@ -285,13 +285,13 @@ func principal(args) {
     i = i + 1;
   }
   si (n != 4 || (!igual(p[0], "cerrar") && !igual(p[0], "abrir"))) { uso(); devolver; }
-  si (largo(p[1]) > 24) { escribir("cifra: la clave lleva hasta 24 letras\n"); devolver; }
-  si (largo(p[2]) > 19 || largo(p[3]) > 19) { escribir("cifra: un nombre lleva hasta 19 letras\n"); devolver; }
+  si (largo(p[1]) > 24) { codigo(1); escribir("cifra: la clave lleva hasta 24 letras\n"); devolver; }
+  si (largo(p[2]) > 19 || largo(p[3]) > 19) { codigo(1); escribir("cifra: un nombre lleva hasta 19 letras\n"); devolver; }
   si (igual(p[2], p[3]) || igual(p[3], "cifra.tmp") || igual(p[2], "cifra.tmp")) {
-    escribir("cifra: la salida tiene que tener otro nombre\n");
+    codigo(1); escribir("cifra: la salida tiene que tener otro nombre\n");
     devolver;
   }
-  si (entrada(p[2]) < 0) { escribir("cifra: no existe ese archivo\n"); devolver; }
+  si (entrada(p[2]) < 0) { codigo(1); escribir("cifra: no existe ese archivo\n"); devolver; }
   claves(p[1]);
   cnt = 0;
   kp = 8;

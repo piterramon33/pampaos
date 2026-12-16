@@ -46,12 +46,12 @@ func principal(args) {
     si (j == 0) { n = 0; }
   }
   si (n == 0 || byte(args, i) != 0) {
-    escribir("uso: cola ARCHIVO [RENGLONES]\n");
+    codigo(1); escribir("uso: cola ARCHIVO [RENGLONES]\n");
     devolver;
   }
   fd = abrir(nombre, 0);
   si (fd < 0) {
-    escribir("cola: no se pudo abrir ese archivo\n");
+    codigo(1); escribir("cola: no se pudo abrir ese archivo\n");
     devolver;
   }
   total = mover(fd, -1);
@@ -89,5 +89,5 @@ func principal(args) {
     desde = desde + n;
   }
   cerrar(fd);
-  si (total < 0) { escribir("cola: no se pudo leer ese archivo\n"); }
+  si (total < 0) { codigo(1); escribir("cola: no se pudo leer ese archivo\n"); }
 }

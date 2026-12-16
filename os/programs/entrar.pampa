@@ -16,7 +16,7 @@ func principal(args) {
   var p;
   var ok;
   si (usuario() != 0 || llamador() != 0 || por_tuberia(0)) {
-    escribir("entrar: lo corre la maquina al arrancar, cuando el sistema tiene clave\n");
+    codigo(1); escribir("entrar: lo corre la maquina al arrancar, cuando el sistema tiene clave\n");
     devolver;
   }
   mientras (1) {

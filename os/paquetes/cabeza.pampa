@@ -36,7 +36,7 @@ func principal(args) {
   si (n == 0) { n = 10; }
   fd = abrir(args, 0);
   si (fd < 0) {
-    escribir("uso: cabeza ARCHIVO [N], o en una tuberia: ls | cabeza [N]\n");
+    codigo(1); escribir("uso: cabeza ARCHIVO [N], o en una tuberia: ls | cabeza [N]\n");
     devolver;
   }
   mientras (n > 0 && leer(fd, b, 1) == 1) {

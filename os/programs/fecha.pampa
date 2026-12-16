@@ -11,17 +11,17 @@ func principal(args) {
   si (byte(args, 0) == 0) {
     f = fecha();
     si (f <= 0) {
-      escribir("esta maquina no tiene reloj de fecha\n");
+      codigo(1); escribir("esta maquina no tiene reloj de fecha\n");
       devolver;
     }
   } sino {
     f = fecha_de(args);
     si (f < 0) {
-      escribir("fecha: no existe\n");
+      codigo(1); escribir("fecha: no existe\n");
       devolver;
     }
     si (f == 0) {
-      escribir("fecha: no tiene fecha guardada\n");
+      codigo(1); escribir("fecha: no tiene fecha guardada\n");
       devolver;
     }
   }

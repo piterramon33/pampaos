@@ -44,19 +44,19 @@ loop:
     CMP r0, r12
     JEQ loop
     LI r1, s_full
-    CALL u_puts
+    CALL u_fail
     JMP exit
 usage:
     LI r1, s_usage
-    CALL u_puts
+    CALL u_fail
     JMP exit
 missing:
     LI r1, s_missing
-    CALL u_puts
+    CALL u_fail
     JMP exit
 failed:
     LI r1, s_failed
-    CALL u_puts
+    CALL u_fail
 exit:
     LI r0, SYS_EXIT
     SYSCALL

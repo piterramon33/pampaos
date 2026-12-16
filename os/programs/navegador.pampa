@@ -89,14 +89,14 @@ func bajar() {
       sin = sin + 1;
       si (esperado == 0) {
         si (sin > 11) {
-          escribir("navegador: la maquina ");
+          codigo(1); escribir("navegador: la maquina ");
           escribir_num(maq);
           escribir(" no responde\n");
           devolver -1;
         }
         red_enviar(srv, ped, n + 3);
       } sino si (sin > 12) {
-        escribir("navegador: la pagina llego hasta la mitad y no siguio\n");
+        codigo(1); escribir("navegador: la pagina llego hasta la mitad y no siguio\n");
         devolver -1;
       }
       continuar;
@@ -114,7 +114,7 @@ func bajar() {
     sin = 0;
     si (tipo == 'E') {
       red_enviar(srv, ak, 3);
-      escribir("navegador: la maquina ");
+      codigo(1); escribir("navegador: la maquina ");
       escribir_num(maq);
       escribir(" dice: ");
       i = 3;
@@ -126,7 +126,7 @@ func bajar() {
       devolver -1;
     }
     si (total + r - 3 > 8000) {
-      escribir("navegador: esa pagina es muy grande (mas de 8000 bytes)\n");
+      codigo(1); escribir("navegador: esa pagina es muy grande (mas de 8000 bytes)\n");
       devolver -1;
     }
     i = 3;
@@ -342,12 +342,12 @@ func entender(d) {
   mientras (byte(d, i) >= '0' && byte(d, i) <= '9' && i < 4) { m = m * 10 + byte(d, i) - '0'; i = i + 1; }
   nmaq = maq;
   si (i > 0 && (byte(d, i) == 0 || byte(d, i) == '/')) {
-    si (m < 1 || m > 254) { escribir("navegador: las maquinas van de la 1 a la 254\n"); devolver 0; }
+    si (m < 1 || m > 254) { codigo(1); escribir("navegador: las maquinas van de la 1 a la 254\n"); devolver 0; }
     nmaq = m;
     d = d + i;
   }
   si (byte(d, 0) == '/') { d = d + 1; }
-  si (largo(d) > 19) { escribir("navegador: el nombre de una pagina lleva hasta 19 letras\n"); devolver 0; }
+  si (largo(d) > 19) { codigo(1); escribir("navegador: el nombre de una pagina lleva hasta 19 letras\n"); devolver 0; }
   copiar(nruta, d);
   devolver 1;
 }
@@ -383,7 +383,7 @@ func orden() {
   var n = 0;
   var i = 0;
   si (igual(kb, "atras")) {
-    si (nh == 0) { escribir("navegador: no hay a donde volver\n"); devolver; }
+    si (nh == 0) { codigo(1); escribir("navegador: no hay a donde volver\n"); devolver; }
     nh = nh - 1;
     nmaq = hm[nh];
     copiar(nruta, hr + nh * 24);
@@ -398,12 +398,12 @@ func orden() {
       escribir("\n");
       n = n + 1;
     }
-    si (nenl == 0) { escribir("navegador: esta pagina no tiene enlaces\n"); }
+    si (nenl == 0) { codigo(1); escribir("navegador: esta pagina no tiene enlaces\n"); }
     devolver;
   }
   mientras (byte(kb, i) >= '0' && byte(kb, i) <= '9' && i < 4) { n = n * 10 + byte(kb, i) - '0'; i = i + 1; }
   si (i > 0 && byte(kb, i) == 0) {
-    si (n < 1 || n > nenl) { escribir("navegador: no hay un enlace con ese numero\n"); devolver; }
+    si (n < 1 || n > nenl) { codigo(1); escribir("navegador: no hay un enlace con ese numero\n"); devolver; }
     si (entender(enl + (n - 1) * 44)) { ir(1); }
     devolver;
   }
@@ -414,7 +414,7 @@ func principal(args) {
   var yo = red_abrir(0);
   var c;
   var i;
-  si (yo < 0) { escribir("navegador: esta maquina no esta en ninguna red\n"); devolver; }
+  si (yo < 0) { codigo(1); escribir("navegador: esta maquina no esta en ninguna red\n"); devolver; }
   maq = yo / 256;
   si (byte(args, 0) != 0) {
     si (entender(args)) { ir(0); }

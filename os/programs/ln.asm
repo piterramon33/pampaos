@@ -30,7 +30,7 @@
     CMPI r0, 0
     JEQ exit
     LI r1, s_sfail
-    CALL u_puts
+    CALL u_fail
     JMP exit
 hard:
     LB r2, [r8]
@@ -46,11 +46,11 @@ hard:
     CMPI r0, 0
     JEQ exit
     LI r1, s_fail
-    CALL u_puts
+    CALL u_fail
     JMP exit
 usage:
     LI r1, s_usage
-    CALL u_puts
+    CALL u_fail
 exit:
     LI r0, SYS_EXIT
     SYSCALL

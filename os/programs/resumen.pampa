@@ -9,12 +9,12 @@ func principal(args) {
   var n;
   var i;
   si (byte(args, 0) == 0) {
-    escribir("uso: resumen ARCHIVO\n");
+    codigo(1); escribir("uso: resumen ARCHIVO\n");
     devolver;
   }
   fd = abrir(args, 0);
   si (fd < 0) {
-    escribir("no existe ese archivo\n");
+    codigo(1); escribir("no existe ese archivo\n");
     devolver;
   }
   h_ini();

@@ -22,12 +22,12 @@ func principal(args) {
     }
   }
   si (byte(args, 0) == 0 || !por_tuberia(0)) {
-    escribir("uso: PROGRAMA | guardar ARCHIVO\n");
+    codigo(1); escribir("uso: PROGRAMA | guardar ARCHIVO\n");
     devolver;
   }
   fd = abrir(args, modo);
   si (fd < 0) {
-    escribir("guardar: no se pudo crear ese archivo\n");
+    codigo(1); escribir("guardar: no se pudo crear ese archivo\n");
     devolver;
   }
   c = leer_tecla();
@@ -46,7 +46,7 @@ func principal(args) {
   }
   cerrar(fd);
   si (n < 0) {
-    escribir("guardar: el disco se lleno\n");
+    codigo(1); escribir("guardar: el disco se lleno\n");
     devolver;
   }
   si (callado) { devolver; }

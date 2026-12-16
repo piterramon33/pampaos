@@ -158,7 +158,7 @@ func recorrer(arch, base, accion, cuerpos) {
     si (largo(o) == 0 || largo(o) > 19) { r = -1; romper; }
     si (igual(w, "necesita")) {
       si (accion == 1) {
-        si (existe(nom(e, o, ".inst")) == 0) { decir("paq: antes hay que instalar ", o, "\n"); r = -1; }
+        si (existe(nom(e, o, ".inst")) == 0) { codigo(1); decir("paq: antes hay que instalar ", o, "\n"); r = -1; }
       }
       si (accion == 4 && igual(o, obj)) { hallado = 1; }
       si (accion == 7) { decir("  necesita ", o, "\n"); }
@@ -179,7 +179,7 @@ func recorrer(arch, base, accion, cuerpos) {
           cual = lin;
           p = guarda;
         }
-        si (hallado == 0) { decir("paq: ya hay un archivo ", o, " que no es de este paquete\n"); r = -1; }
+        si (hallado == 0) { codigo(1); decir("paq: ya hay un archivo ", o, " que no es de este paquete\n"); r = -1; }
       } sino {
         nuevos = nuevos + 1;
       }
@@ -191,7 +191,7 @@ func recorrer(arch, base, accion, cuerpos) {
       cerrar(f);
     }
     si (accion == 3) { borrar(o); }
-    si (accion == 8) { si (proteger(o, 0 - 1) == 1) { decir("paq: ", o, " es de solo lectura (se le saca con proteger -n)\n"); trabado = 1; } }
+    si (accion == 8) { si (proteger(o, 0 - 1) == 1) { codigo(1); decir("paq: ", o, " es de solo lectura (se le saca con proteger -n)\n"); trabado = 1; } }
     si (accion == 5 && igual(o, obj)) { hallado = 1; }
     si (accion == 7) { escribir("  "); escribir(o); escribir("  "); escribir_num(t); escribir(" bytes\n"); }
     si (cuerpos && accion != 2) { si (pasar(fd, -1, t) == 0) { r = -1; } }
@@ -205,7 +205,7 @@ func recorrer(arch, base, accion, cuerpos) {
 // lectura: paq no podria borrarlos, asi que no empieza.
 func trabados(base) {
   trabado = 0;
-  si (proteger(nb, 0 - 1) == 1) { decir("paq: ", nb, " es de solo lectura (se le saca con proteger -n)\n"); trabado = 1; }
+  si (proteger(nb, 0 - 1) == 1) { codigo(1); decir("paq: ", nb, " es de solo lectura (se le saca con proteger -n)\n"); trabado = 1; }
   recorrer(nb, base, 8, 0);
   devolver trabado;
 }
@@ -223,13 +223,13 @@ func instalar(base) {
   si (ant > 0) { propio = nb; }
   espacio = 2;
   v = recorrer(na, base, 1, 1);
-  si (v == 0) { decir("paq: no hay un paquete ", base, "\n"); devolver; }
+  si (v == 0) { codigo(1); decir("paq: no hay un paquete ", base, "\n"); devolver; }
   si (v < 0) {
-    si (dicho == 0) { escribir("paq: el archivo del paquete esta danado\n"); }
+    si (dicho == 0) { codigo(1); escribir("paq: el archivo del paquete esta danado\n"); }
     devolver;
   }
-  si (ant > v) { escribir("paq: ya esta instalada una version mas nueva\n"); devolver; }
-  si (espacio > disco_libre()) { escribir("paq: no hay lugar en el disco\n"); devolver; }
+  si (ant > v) { codigo(1); escribir("paq: ya esta instalada una version mas nueva\n"); devolver; }
+  si (espacio > disco_libre()) { codigo(1); escribir("paq: no hay lugar en el disco\n"); devolver; }
   // Tambien hacen falta lugares en el directorio: uno por archivo nuevo.
   out = entrada_dir(0, e);
   mientras (out >= 0) {
@@ -237,7 +237,7 @@ func instalar(base) {
     libres = libres + 1;
     out = entrada_dir(libres, e);
   }
-  si (nuevos > 0) { escribir("paq: no hay lugar en el directorio\n"); devolver; }
+  si (nuevos > 0) { codigo(1); escribir("paq: no hay lugar en el directorio\n"); devolver; }
 
   // Desde aca se escribe. Primero la lista de archivos, despues los archivos:
   // si algo se corta en el medio, "paq quitar" sabe que borrar.
@@ -255,7 +255,7 @@ func instalar(base) {
     recorrer(nb, base, 3, 0);
     borrar(nb);
     borrar("paq.tmp");
-    decir("paq: no se pudo instalar ", base, ". No quedo nada instalado de ese paquete.\n");
+    codigo(1); decir("paq: no se pudo instalar ", base, ". No quedo nada instalado de ese paquete.\n");
     devolver;
   }
   escribir(base);
@@ -281,7 +281,7 @@ func termina(s, ext) {
 func quitar(base) {
   var i = 0;
   var r;
-  si (existe(nb) == 0) { decir("paq: ", base, " no esta instalado\n"); devolver; }
+  si (existe(nb) == 0) { codigo(1); decir("paq: ", base, " no esta instalado\n"); devolver; }
   obj = base;
   r = entrada_dir(0, e);
   mientras (r >= 0) {
@@ -289,7 +289,7 @@ func quitar(base) {
       si (termina(e, ".inst")) {
         hallado = 0;
         recorrer(nom(na, e, ".inst"), e, 4, 0);
-        si (hallado) { decir("paq: no se puede, lo necesita ", e, "\n"); devolver; }
+        si (hallado) { codigo(1); decir("paq: no se puede, lo necesita ", e, "\n"); devolver; }
       }
     }
     i = i + 1;
@@ -348,7 +348,7 @@ func principal(args) {
   base = palabra();
   si (igual(orden, "lista")) { lista(); devolver; }
   si (largo(base) == 0 || largo(base) > 14) {
-    escribir("uso: paq lista | paq info NOMBRE | paq instalar NOMBRE | paq quitar NOMBRE\n");
+    codigo(1); escribir("uso: paq lista | paq info NOMBRE | paq instalar NOMBRE | paq quitar NOMBRE\n");
     devolver;
   }
   nom(na, base, ".paq");
@@ -356,8 +356,8 @@ func principal(args) {
   si (igual(orden, "instalar")) { instalar(base); devolver; }
   si (igual(orden, "quitar")) { quitar(base); devolver; }
   si (igual(orden, "info")) {
-    si (recorrer(na, base, 7, 1) < 1) { decir("paq: no hay un paquete ", base, " que se pueda leer\n"); }
+    si (recorrer(na, base, 7, 1) < 1) { codigo(1); decir("paq: no hay un paquete ", base, " que se pueda leer\n"); }
     devolver;
   }
-  escribir("paq: no conozco esa orden\n");
+  codigo(1); escribir("paq: no conozco esa orden\n");
 }

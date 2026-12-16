@@ -180,17 +180,17 @@ func principal(args) {
   var cambio;
   nombre = args;
   si (byte(args, 0) == 0) {
-    escribir("uso: bg editor ARCHIVO\n");
+    codigo(1); escribir("uso: bg editor ARCHIVO\n");
     devolver 0;
   }
   si (cargar() == 0) {
-    escribir("editor: no puedo abrir ese archivo. Tiene que ser texto sin acentos,\n");
+    codigo(1); escribir("editor: no puedo abrir ese archivo. Tiene que ser texto sin acentos,\n");
     escribir("de hasta 4000 bytes y con lineas de hasta 48 letras.\n");
     devolver 0;
   }
   v = ventana(292, 162, "Editor");
   si (v < 0) {
-    escribir("editor: no se pudo abrir la ventana\n");
+    codigo(1); escribir("editor: no se pudo abrir la ventana\n");
     devolver 0;
   }
   boton(v, 2, 1, 52, 13, "Guardar", 1);

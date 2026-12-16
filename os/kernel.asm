@@ -135,7 +135,16 @@
 .equ P_UID,     132           ; su usuario: 0 el sistema, que puede todo; lo heredan los que lanza
 .equ P_CALLER,  136           ; el usuario del proceso que lo lanzo (para un programa prestado no es el suyo)
 .equ P_PARENT,  140           ; el PCB del proceso que lo lanzo (0 los del arranque)
-.equ P_SIZE,    144
+.equ P_CODE,    144           ; su codigo de salida: 0 si todo anduvo bien
+.equ P_CODES,   148           ; un byte por lugar de la tabla: con que codigo termino el proceso que
+                              ; este lanzo en ese lugar
+.equ P_INT,     156           ; a una shell: se apreto Ctrl+C mientras corria algo suyo
+.equ P_SIZE,    160
+
+; Codigos de salida que pone el kernel
+.equ X_FAULT,   128           ; termino por una falla
+.equ X_KILLED,  129           ; lo termino otro proceso
+.equ X_CTRLC,   130           ; lo corto Ctrl+C
 
 ; Tuberias: lo que un proceso escribe lo lee otro.
 .equ NPIPE,     3
@@ -384,6 +393,31 @@ kbd_pad:                      ; un juego tiene el mando: las teclas se descartan
     JEQ kbd_wake
     CMPI r2, 3
     JNE kbd_pad
+    LI r2, X_CTRLC
+    SW r2, [r9+P_CODE]
+    LW r1, [r9+P_PARENT]      ; y la shell que lo lanzo (aunque sea por como) se
+    LI r3, NPROC              ; entera: si corria un guion, el guion se corta
+kbd_pad_up:
+    CMPI r1, 0
+    JEQ kbd_pad_kill
+    LB r2, [r1+P_NAME]
+    CMPI r2, 's'
+    JNE kbd_pad_next
+    LB r2, [r1+P_NAME+1]
+    CMPI r2, 'h'
+    JNE kbd_pad_next
+    LB r2, [r1+P_NAME+2]
+    CMPI r2, 0
+    JNE kbd_pad_next
+    LI r2, 1
+    SW r2, [r1+P_INT]
+    JMP kbd_pad_kill
+kbd_pad_next:
+    LW r1, [r1+P_PARENT]
+    ADDI r3, r3, -1
+    CMPI r3, 0
+    JNE kbd_pad_up
+kbd_pad_kill:
     MOV r1, r9                ; Ctrl+C termina al juego, este en primer plano o no
     CALL proc_free
     LI r1, str_ctrlc
@@ -400,12 +434,13 @@ kbd_ctrlc:
     LI r1, KBD_DATA
     LW r2, [r1]               ; consume el Ctrl+C
     LI r9, proc_table+P_SIZE  ; PCB de la shell (pid 1)
-    LW r2, [r9+P_STATE]
+    MOV r12, r9               ; r12 = la ultima shell de la cadena: se entera de
+    LW r2, [r9+P_STATE]       ; que se apreto Ctrl+C, y si corria un guion lo corta
     CMPI r2, ST_BLOCKED
-    JNE kbd_wake
+    JNE kbd_found
     LW r2, [r9+P_REGS+0]
     CMPI r2, SYS_WAIT
-    JNE kbd_wake
+    JNE kbd_found
     LI r10, NPROC             ; el que esta adelante es el ultimo de la cadena de
 kbd_front:                    ; esperas: la shell espera a como, como a otra shell,
     LW r1, [r9+P_REGS+4]      ; esa shell a un programa...
@@ -415,6 +450,11 @@ kbd_front:                    ; esperas: la shell espera a como, como a otra she
     CMPI r2, ST_FREE
     JEQ kbd_found
     MOV r9, r11
+    CALL is_shell
+    CMPI r0, 0
+    JEQ kbd_step
+    MOV r12, r9
+kbd_step:
     LW r2, [r9+P_STATE]
     CMPI r2, ST_BLOCKED
     JNE kbd_found
@@ -425,22 +465,19 @@ kbd_front:                    ; esperas: la shell espera a como, como a otra she
     CMPI r10, 0
     JNE kbd_front
 kbd_found:
+    LI r2, 1
+    SW r2, [r12+P_INT]
     LI r2, proc_table+P_SIZE
     CMP r9, r2
     JEQ kbd_wake
-    LB r2, [r9+P_NAME]        ; una shell parada en su indicador no se termina:
-    CMPI r2, 's'              ; Ctrl+C no saca a nadie de su sesion
-    JNE kbd_kill
-    LB r2, [r9+P_NAME+1]
-    CMPI r2, 'h'
-    JNE kbd_kill
-    LB r2, [r9+P_NAME+2]
-    CMPI r2, 0
-    JEQ kbd_wake
-kbd_kill:
+    CALL is_shell             ; una shell no se termina: Ctrl+C no saca a nadie
+    CMPI r0, 0                ; de su sesion
+    JNE kbd_wake
     LW r2, [r9+P_STATE]
     CMPI r2, ST_FREE
     JEQ kbd_pipes
+    LI r2, X_CTRLC
+    SW r2, [r9+P_CODE]
     MOV r1, r9
     CALL proc_free
 kbd_pipes:
@@ -450,6 +487,22 @@ kbd_pipes:
 kbd_wake:
     CALL wake_all
     JMP schedule
+
+; is_shell: r9 = PCB -> r0 = 1 si el proceso se llama "sh". Usa r2.
+is_shell:
+    LI r0, 0
+    LB r2, [r9+P_NAME]
+    CMPI r2, 's'
+    JNE is_shell_ret
+    LB r2, [r9+P_NAME+1]
+    CMPI r2, 'h'
+    JNE is_shell_ret
+    LB r2, [r9+P_NAME+2]
+    CMPI r2, 0
+    JNE is_shell_ret
+    LI r0, 1
+is_shell_ret:
+    RET
 
 ; ------------------------------------------------------------
 ; Fallas: el proceso culpable se termina y el sistema sigue
@@ -477,6 +530,8 @@ fault:
     LI r1, str_divzero
 fault_msg:
     CALL kputs
+    LI r2, X_FAULT
+    SW r2, [r8+P_CODE]
     MOV r1, r8
     CALL proc_free
     CALL wake_all
@@ -611,6 +666,12 @@ sys_entry:
     JEQ sys_link
     CMPI r0, SYS_NLINK
     JEQ sys_nlink
+    CMPI r0, SYS_CODE
+    JEQ sys_code
+    CMPI r0, SYS_CHILD
+    JEQ sys_child
+    CMPI r0, SYS_INTR
+    JEQ sys_intr
     CMPI r0, SYS_GROUP
     JEQ sys_group
     CMPI r0, SYS_CALLER
@@ -769,6 +830,9 @@ sys_spawn_here:
     JLT sys_ret
 sys_spawn_made:
     MOV r9, r0                ; el proceso nuevo hereda la carpeta y queda unido a sus tuberias
+    ADD r4, r8, r9            ; (y el codigo que quedo en su lugar es de otro)
+    LI r5, 0
+    SB r5, [r4+P_CODES]
     MOV r1, r0
     CALL pcb_of
     LW r5, [r8+P_CWD]
@@ -1123,6 +1187,8 @@ pipe_kill_loop:
     JEQ pipe_kill_next
     PUSH r9
     PUSH r10
+    LI r2, X_CTRLC
+    SW r2, [r9+P_CODE]
     MOV r1, r9
     CALL proc_free
     POP r10
@@ -1150,6 +1216,37 @@ sys_wait:
     JNE sys_ok                ; numero se volvio a usar), no hay que esperar mas
     JMP block_retry
 
+; code: r1 = 0 a 255: con que codigo va a terminar este proceso
+sys_code:
+    CMPI r1, 256
+    JGEU sys_err
+    SW r1, [r8+P_CODE]
+    JMP sys_ok
+
+; child: r1 = pid de un proceso que este lanzo y ya termino -> su codigo
+sys_child:
+    CMPI r1, NPROC
+    JGEU sys_err
+    MOV r9, r1
+    CALL pcb_of
+    LW r3, [r0+P_STATE]
+    CMPI r3, ST_FREE
+    JEQ child_code
+    LW r3, [r0+P_PARENT]      ; si es suyo y sigue corriendo, todavia no tiene
+    CMP r3, r8
+    JEQ sys_err
+child_code:
+    ADD r9, r9, r8
+    LB r0, [r9+P_CODES]
+    JMP sys_ret
+
+; intr: 1 si se apreto Ctrl+C desde la ultima vez que se pregunto
+sys_intr:
+    LW r0, [r8+P_INT]
+    LI r3, 0
+    SW r3, [r8+P_INT]
+    JMP sys_ret
+
 sys_kill:
     CMPI r1, 2                ; idle (0) y la shell (1) no se pueden terminar
     JLT sys_err
@@ -1170,6 +1267,8 @@ sys_kill:
     CMPI r5, 0                ; sostiene su sesion
     JEQ sys_err
 kill_go:
+    LI r2, X_KILLED
+    SW r2, [r9+P_CODE]
     MOV r1, r9
     CALL proc_free
     CALL wake_all
@@ -6265,6 +6364,15 @@ proc_free_nopad:
     CALL pipe_drop
     LW r1, [r1+P_BASE]
     CALL kfree
+    LW r1, [sp]
+    LW r4, [r1+P_PARENT]      ; le deja su codigo de salida al que lo lanzo
+    CMPI r4, 0
+    JEQ proc_free_end
+    LW r5, [r1+P_CODE]
+    CALL pid_of
+    ADD r4, r4, r0
+    SB r5, [r4+P_CODES]
+proc_free_end:
     POP r1
     LI r2, ST_FREE
     SW r2, [r1+P_STATE]
@@ -6446,6 +6554,10 @@ spawn_init:
     SW r1, [r10+P_UID]
     SW r1, [r10+P_CALLER]
     SW r1, [r10+P_PARENT]
+    SW r1, [r10+P_CODE]
+    SW r1, [r10+P_CODES]
+    SW r1, [r10+P_CODES+4]
+    SW r1, [r10+P_INT]
     LI r1, 3
     SW r1, [r10+P_STATUS]     ; modo usuario con interrupciones
     LI r1, ST_READY

@@ -23,11 +23,11 @@ func principal(args) {
   ponerbyte(ruta, n, 0);
   mientras (byte(args, i) == ' ') { i = i + 1; }
   si (n == 0) {
-    escribir("uso: permiso ARCHIVO [comun|privado|compartido|grupo|prestado|propio]\n");
+    codigo(1); escribir("uso: permiso ARCHIVO [comun|privado|compartido|grupo|prestado|propio]\n");
     devolver;
   }
   si (byte(args, i) == 0) {
-    si (u_mostrar(ruta) < 0) { escribir("permiso: no existe\n"); }
+    si (u_mostrar(ruta) < 0) { codigo(1); escribir("permiso: no existe\n"); }
     devolver;
   }
   si (u_igual(args + i, "comun")) { modo = 0; }
@@ -39,15 +39,15 @@ func principal(args) {
     modo = 0;
     si (u_igual(args + i, "prestado")) { modo = 1; }
     si (prestar(ruta, modo) < 0) {
-      escribir("permiso: no se pudo (no es un archivo, o no sos el sistema)\n");
+      codigo(1); escribir("permiso: no se pudo (no es un archivo, o no sos el sistema)\n");
     }
     devolver;
   }
   si (modo < 0) {
-    escribir("uso: permiso ARCHIVO [comun|privado|compartido|grupo|prestado|propio]\n");
+    codigo(1); escribir("uso: permiso ARCHIVO [comun|privado|compartido|grupo|prestado|propio]\n");
     devolver;
   }
   si (permiso(ruta, modo) < 0) {
-    escribir("permiso: no se pudo (no existe, o no es tuyo)\n");
+    codigo(1); escribir("permiso: no se pudo (no existe, o no es tuyo)\n");
   }
 }

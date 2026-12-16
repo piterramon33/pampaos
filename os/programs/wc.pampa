@@ -29,7 +29,7 @@ func principal(args) {
   en_palabra = 0;
   si (byte(args, 0) == 0) {
     si (!por_tuberia(0)) {
-      escribir("uso: wc ARCHIVO, o al final de una tuberia: ls | wc\n");
+      codigo(1); escribir("uso: wc ARCHIVO, o al final de una tuberia: ls | wc\n");
       devolver;
     }
     c = leer_tecla();
@@ -40,7 +40,7 @@ func principal(args) {
   } sino {
     fd = abrir(args, 0);
     si (fd < 0) {
-      escribir("no existe ese archivo\n");
+      codigo(1); escribir("no existe ese archivo\n");
       devolver;
     }
     mientras (1) {

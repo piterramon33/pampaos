@@ -23,16 +23,16 @@ func principal(args) {
     i = i + 1;
   }
   si (n == 0 || cifras == 0 || byte(args, i) != 0) {
-    escribir("uso: cortar ARCHIVO TAMANO\n");
+    codigo(1); escribir("uso: cortar ARCHIVO TAMANO\n");
     devolver;
   }
   fd = abrir(nombre, 3);
   si (fd < 0) {
-    escribir("cortar: no se pudo abrir ese archivo\n");
+    codigo(1); escribir("cortar: no se pudo abrir ese archivo\n");
     devolver;
   }
   si (cortar(fd, tam) < 0) {
-    escribir("cortar: el archivo es mas corto que eso\n");
+    codigo(1); escribir("cortar: el archivo es mas corto que eso\n");
   }
   cerrar(fd);
 }

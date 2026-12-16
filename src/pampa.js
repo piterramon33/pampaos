@@ -90,6 +90,8 @@ const SYSCALLS = {
   llamador: [63, 0],
   prestar: [64, 2],
   grupo: [65, 2],
+  codigo: [66, 1],
+  codigo_de: [67, 1],
   milis: [37, 0],
   dormir: [38, 1],
   presentar: [39, 1],

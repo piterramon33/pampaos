@@ -280,11 +280,11 @@ func agregar(texto) {
   var nonce = 0;
   var fin;
   n = largo(texto);
-  si (n < 1 || n > 47) { escribir("cadena: el texto lleva de 1 a 46 letras\n"); devolver; }
+  si (n < 1 || n > 47) { codigo(1); escribir("cadena: el texto lleva de 1 a 46 letras\n"); devolver; }
   i = 0;
   mientras (i < n) {
     c = byte(texto, i);
-    si (c < 32 || c > 126) { escribir("cadena: el texto lleva solo letras y signos comunes\n"); devolver; }
+    si (c < 32 || c > 126) { codigo(1); escribir("cadena: el texto lleva solo letras y signos comunes\n"); devolver; }
     i = i + 1;
   }
   n = revisar("cadena.blq", 0);
@@ -316,7 +316,7 @@ func agregar(texto) {
   }
 
   // PFS no agrega al final de un archivo: se copia la cadena y se suma el bloque.
-  si (salida("cadena.tmp") < 0) { escribir("cadena: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
+  si (salida("cadena.tmp") < 0) { codigo(1); escribir("cadena: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
   si (n > 0 && entrada("cadena.blq") >= 0) {
     c = sig();
     mientras (c >= 0) { pon(c); c = sig(); }
@@ -341,7 +341,7 @@ func agregar(texto) {
   cerrar(out);
   si (mal || renombrar("cadena.tmp", "cadena.blq") != 0) {
     borrar("cadena.tmp");
-    escribir("cadena: no se pudo guardar (el disco esta lleno?)\n");
+    codigo(1); escribir("cadena: no se pudo guardar (el disco esta lleno?)\n");
     devolver;
   }
   escribir("bloque ");
@@ -378,8 +378,8 @@ func bajar(maq) {
     si (r < 0) {
       sin = sin + 1;
       si (sin > 11) {
-        si (esperado == 0) { escribir("cadena: esa maquina no responde (tiene que estar corriendo servidor)\n"); }
-        sino { escribir("cadena: la cadena llego hasta la mitad y no siguio\n"); }
+        si (esperado == 0) { codigo(1); escribir("cadena: esa maquina no responde (tiene que estar corriendo servidor)\n"); }
+        sino { codigo(1); escribir("cadena: la cadena llego hasta la mitad y no siguio\n"); }
         devolver -1;
       }
       si (esperado == 0) { red_enviar(srv, ped, 13); }
@@ -398,11 +398,11 @@ func bajar(maq) {
     sin = 0;
     si (tipo == 'E') {
       red_enviar(srv, ak, 3);
-      escribir("cadena: esa maquina no tiene una cadena\n");
+      codigo(1); escribir("cadena: esa maquina no tiene una cadena\n");
       devolver -1;
     }
     total = total + r - 3;
-    si (total > 200000) { escribir("cadena: esa cadena es demasiado grande\n"); devolver -1; }
+    si (total > 200000) { codigo(1); escribir("cadena: esa cadena es demasiado grande\n"); devolver -1; }
     i = 3;
     mientras (i < r) { pon(byte(pk, i)); i = i + 1; }
     red_enviar(srv, ak, 3);
@@ -419,15 +419,15 @@ func traer(texto) {
   var r;
   mientras (es_digito(byte(texto, i)) && i < 4) { maq = maq * 10 + byte(texto, i) - '0'; i = i + 1; }
   si (i == 0 || byte(texto, i) != 0 || maq < 1 || maq > 254) {
-    escribir("uso: cadena traer N, con N el numero de la otra maquina (1 a 254)\n");
+    codigo(1); escribir("uso: cadena traer N, con N el numero de la otra maquina (1 a 254)\n");
     devolver;
   }
-  si (red_abrir(0) < 0) { escribir("cadena: esta maquina no esta en ninguna red\n"); devolver; }
-  si (salida("cadena.rem") < 0) { escribir("cadena: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
+  si (red_abrir(0) < 0) { codigo(1); escribir("cadena: esta maquina no esta en ninguna red\n"); devolver; }
+  si (salida("cadena.rem") < 0) { codigo(1); escribir("cadena: no se pudo guardar (el disco esta lleno?)\n"); devolver; }
   r = bajar(maq);
   volcar();
   cerrar(out);
-  si (r == 0 && mal) { escribir("cadena: no se pudo guardar (el disco esta lleno?)\n"); r = -1; }
+  si (r == 0 && mal) { codigo(1); escribir("cadena: no se pudo guardar (el disco esta lleno?)\n"); r = -1; }
   si (r < 0) { borrar("cadena.rem"); devolver; }
 
   // Lo que llega de afuera no se cree: se revisa entero antes de tocar lo propio.
@@ -457,7 +457,7 @@ func traer(texto) {
 }
 
 func uso() {
-  escribir("uso: cadena agregar TEXTO   mina un bloque nuevo con ese texto\n");
+  codigo(1); escribir("uso: cadena agregar TEXTO   mina un bloque nuevo con ese texto\n");
   escribir("     cadena ver             muestra los bloques\n");
   escribir("     cadena revisar         comprueba que nadie haya tocado nada\n");
   escribir("     cadena traer N         adopta la cadena de la maquina N si es mas larga\n");
@@ -468,7 +468,7 @@ func principal(args) {
   var i;
   // El shell corta el renglon en 62 letras sin avisar.
   si (largo(args) >= 55) {
-    escribir("cadena: la orden es muy larga y el shell la pudo haber cortado\n");
+    codigo(1); escribir("cadena: la orden es muy larga y el shell la pudo haber cortado\n");
     devolver;
   }
   si (igual(args, "ver")) { ver(1); devolver; }

@@ -5,7 +5,9 @@
 ; lo lee el que sigue. "PROG > ARCHIVO" y "PROG < ARCHIVO" tambien son
 ; tuberias: al final se agrega un guardar, o al principio un cat.
 ; NOMBRE=TEXTO guarda una variable y $NOMBRE la pega en cualquier linea.
-; correr ARCHIVO ejecuta los renglones de un archivo.
+; correr ARCHIVO [ARGS] ejecuta los renglones de un archivo; en un guion hay
+; si/sino/fin y mientras/fin, y $1..$9 son sus argumentos. $? es el codigo
+; de salida de la ultima orden (0 si anduvo bien).
 ;
 ; Antes de mirar una linea se la copia a expbuf pegando las variables. Los
 ; signos | < > $ que estan entre comillas o despues de una barra invertida
@@ -20,6 +22,7 @@
 .equ VNAME, 16                ; nombre de una variable, con el 0
 .equ VVAL, 48                 ; su texto, con el 0
 .equ VAR_SIZE, 64
+.equ NBLK, 8                  ; bloques uno adentro de otro en un guion
 
 start:
     LB r2, [r1]               ; "sh NOMBRE" es una shell dentro de otra (la lanza
@@ -116,6 +119,24 @@ open:
     CALL u_puts
 
 prompt:
+    LI r4, ran                ; si corrio una orden, su codigo pasa a ser $?, y si
+    LW r2, [r4]               ; era la condicion de un si o un mientras, se decide
+    CMPI r2, 0
+    JEQ prompt_next
+    LI r2, 0
+    SW r2, [r4]
+    LI r4, new_code
+    LW r2, [r4]
+    LI r4, last_code
+    SW r2, [r4]
+    LI r4, pend
+    LW r3, [r4]
+    CMPI r3, 0
+    JEQ prompt_next
+    CALL cond_done
+    CMPI r0, 0
+    JLT blk_full
+prompt_next:
     LI r4, script_fd          ; mientras corre un guion, las lineas salen de el
     LW r4, [r4]
     CMPI r4, 0
@@ -205,6 +226,51 @@ hl_start:
     JEQ prompt
     CMPI r2, '#'              ; un comentario
     JEQ prompt
+    CALL keyword              ; si, sino, mientras y fin se miran antes que nada:
+    MOV r11, r1               ; un renglon salteado no se expande ni se ejecuta
+    LI r4, skip
+    LW r3, [r4]
+    CMPI r3, 0
+    JNE hl_skipping
+    CMPI r0, 0
+    JEQ hl_cmd
+    LI r4, script_fd
+    LW r4, [r4]
+    CMPI r4, 0
+    JLT kw_typed
+    CMPI r0, 3
+    JEQ kw_sino
+    CMPI r0, 4
+    JEQ kw_fin
+    LI r4, pend               ; si o mientras: la orden que sigue es la condicion
+    SW r0, [r4]
+    LI r4, line_pos
+    LW r2, [r4]
+    LI r4, pend_pos
+    SW r2, [r4]
+    LI r4, pend_neg
+    LI r2, 0
+    SW r2, [r4]
+    MOV r8, r11
+    LI r1, c_no               ; "no" adelante la da vuelta
+    CALL word_is
+    CMPI r0, 0
+    JEQ kw_cond
+    MOV r8, r0
+    LI r4, pend_neg
+    LI r2, 1
+    SW r2, [r4]
+kw_cond:
+    LB r2, [r8]
+    CMPI r2, 0
+    JEQ kw_empty
+hl_cmd:
+    LI r4, ran
+    LI r2, 1
+    SW r2, [r4]
+    LI r4, new_code
+    LI r2, 0
+    SW r2, [r4]
     MOV r10, r8
     CALL expand
     CMPI r0, 0
@@ -286,6 +352,16 @@ find_bar:
     CALL u_strcmp
     CMPI r0, 0
     JEQ do_salir
+    MOV r1, r8
+    LI r2, c_existe
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ do_existe
+    MOV r1, r8
+    LI r2, c_igual
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ do_igual
 
     ; No es un comando interno: se busca en el disco un programa con ese
     ; nombre y se ejecuta en primer plano con el resto de la linea.
@@ -295,25 +371,378 @@ find_bar:
     SYSCALL
     CMPI r0, 0
     JLT not_found
-    MOV r1, r0
+    MOV r12, r0
+    MOV r1, r12
     LI r0, SYS_WAIT
     SYSCALL
-    JMP prompt
+    MOV r1, r12               ; su codigo de salida es el de la orden
+    LI r0, SYS_CHILD
+    SYSCALL
+    CMPI r0, 0
+    JLT prompt
+    MOV r2, r0
+    JMP code_set
 
 not_found:
     LI r1, s_not_found
     CALL u_puts
-    JMP prompt
+    LI r2, 127
+    JMP code_set
 
 key_long:
     LI r1, s_key_long
     CALL u_puts
-    JMP prompt
+    JMP code_one
 
 line_long:
     LI r1, s_long
     CALL u_puts
+    JMP code_one
+
+; Codigo de salida de una orden: code_one pone 1 (fallo), code_set el de r2.
+code_one:
+    LI r2, 1
+code_set:
+    LI r4, new_code
+    SW r2, [r4]
+    LI r4, ran
+    LI r2, 1
+    SW r2, [r4]
     JMP prompt
+
+; code_mark: pone 1 sin dejar la rutina en la que esta. Usa r2 y r4.
+code_mark:
+    LI r4, new_code
+    LI r2, 1
+    SW r2, [r4]
+    RET
+
+; existe RUTA: 0 si hay un archivo o una carpeta con ese nombre.
+do_existe:
+    LB r2, [r10]
+    CMPI r2, 0
+    JEQ existe_uso
+    MOV r1, r10
+    LI r0, SYS_OWNER
+    SYSCALL
+    CMPI r0, 0
+    JGE prompt
+    JMP code_one
+existe_uso:
+    LI r1, s_existe_uso
+    CALL u_puts
+    JMP code_one
+
+; igual A B: 0 si A (la primera palabra) es igual a B (lo demas).
+do_igual:
+    MOV r1, r10
+    CALL u_split
+    MOV r2, r0
+    MOV r1, r10
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ prompt
+    JMP code_one
+
+; ------------------------------------------------------------
+; Bloques: si ORDEN / sino / fin y mientras ORDEN / fin
+; ------------------------------------------------------------
+; Una condicion es una orden: se cumple si termina con codigo 0 (con "no"
+; adelante, si no). Los bloques que se estan ejecutando van en una pila
+; (tipo y, para mientras, donde empieza su renglon en el guion). Un si que
+; no se cumple, o el sino de uno que si, saltean renglones contando los
+; bloques de adentro hasta su sino o su fin.
+
+; keyword: r8 = el renglon -> r0 = 0 nada, 1 si, 2 mientras, 3 sino, 4 fin, y
+; r1 = lo que sigue a la palabra. Usa r0 a r4.
+keyword:
+    LI r1, c_si
+    CALL word_is
+    CMPI r0, 0
+    JEQ kw_t2
+    MOV r1, r0
+    LI r0, 1
+    RET
+kw_t2:
+    LI r1, c_mientras
+    CALL word_is
+    CMPI r0, 0
+    JEQ kw_t3
+    MOV r1, r0
+    LI r0, 2
+    RET
+kw_t3:
+    LI r1, c_sino
+    CALL word_is
+    CMPI r0, 0
+    JEQ kw_t4
+    MOV r1, r0
+    LI r0, 3
+    RET
+kw_t4:
+    LI r1, c_fin
+    CALL word_is
+    CMPI r0, 0
+    JEQ kw_none
+    MOV r1, r0
+    LI r0, 4
+    RET
+kw_none:
+    LI r0, 0
+    RET
+
+; word_is: r8 = texto, r1 = una palabra -> r0 = lo que sigue a la palabra (sin
+; los espacios), o 0 si el texto no empieza con esa palabra sola. Usa r1 a r4.
+word_is:
+    MOV r4, r8
+wi_loop:
+    LB r2, [r1]
+    CMPI r2, 0
+    JEQ wi_end
+    LB r3, [r4]
+    CMP r2, r3
+    JNE wi_no
+    ADDI r1, r1, 1
+    ADDI r4, r4, 1
+    JMP wi_loop
+wi_end:
+    LB r3, [r4]
+    CMPI r3, 0
+    JEQ wi_yes
+    CMPI r3, ' '
+    JNE wi_no
+wi_space:
+    LB r3, [r4]
+    CMPI r3, ' '
+    JNE wi_yes
+    ADDI r4, r4, 1
+    JMP wi_space
+wi_yes:
+    MOV r0, r4
+    RET
+wi_no:
+    LI r0, 0
+    RET
+
+; Saltando renglones: solo cuentan las palabras de bloque.
+hl_skipping:
+    CMPI r0, 1
+    JEQ sk_in
+    CMPI r0, 2
+    JEQ sk_in
+    LI r4, skip_nest
+    LW r2, [r4]
+    CMPI r0, 4
+    JEQ sk_fin
+    CMPI r0, 3
+    JNE prompt
+    CMPI r2, 0                ; un sino del mismo nivel: si se salteaba la
+    JNE prompt                ; parte del si, desde aca se ejecuta
+    CMPI r3, 1
+    JNE prompt
+    LI r4, skip
+    LI r2, 0
+    SW r2, [r4]
+    LI r1, 1
+    LI r2, 0
+    CALL blk_push
+    JMP prompt
+sk_in:
+    LI r4, skip_nest
+    LW r2, [r4]
+    ADDI r2, r2, 1
+    SW r2, [r4]
+    JMP prompt
+sk_fin:
+    CMPI r2, 0
+    JEQ sk_done
+    ADDI r2, r2, -1
+    SW r2, [r4]
+    JMP prompt
+sk_done:
+    LI r4, skip
+    LI r2, 0
+    SW r2, [r4]
+    JMP prompt
+
+kw_sino:                      ; termina la parte del si: lo demas se saltea
+    CALL blk_top
+    CMPI r1, 1
+    JNE kw_sino_bad
+    CALL blk_pop
+    LI r4, skip
+    LI r2, 2
+    SW r2, [r4]
+    LI r4, skip_nest
+    LI r2, 0
+    SW r2, [r4]
+    JMP prompt
+kw_sino_bad:
+    LI r1, s_sino_bad
+    JMP script_fail
+
+kw_fin:
+    CALL blk_top
+    CMPI r1, 0
+    JEQ kw_fin_bad
+    MOV r11, r1
+    MOV r12, r2
+    CALL blk_pop
+    CMPI r11, 2               ; el fin de un mientras vuelve a su renglon
+    JNE prompt
+    LI r1, script_fd
+    LW r1, [r1]
+    MOV r2, r12
+    LI r0, SYS_SEEK
+    SYSCALL
+    CMPI r0, 0
+    JLT kw_fin_seek
+    LI r4, script_pos
+    SW r12, [r4]
+    JMP prompt
+kw_fin_bad:
+    LI r1, s_fin_bad
+    JMP script_fail
+kw_fin_seek:
+    LI r1, s_seek_bad
+    JMP script_fail
+
+kw_typed:
+    LI r1, s_kw_typed
+    CALL u_puts
+    JMP code_one
+
+kw_empty:
+    LI r1, s_kw_empty
+    JMP script_fail
+
+blk_full:
+    LI r1, s_blk_full
+    JMP script_fail
+
+; script_fail: muestra el error en r1, corta el guion y deja el codigo en 1.
+script_fail:
+    CALL u_puts
+    CALL script_stop
+    JMP code_one
+
+; cond_done: termino la condicion pendiente: abre el bloque o empieza a
+; saltear. r0 = 0, o -1 si no entra otro bloque. Usa r0 a r7.
+cond_done:
+    LI r4, pend
+    LW r3, [r4]
+    LI r5, 0
+    SW r5, [r4]
+    LI r4, last_code
+    LW r2, [r4]
+    CMPI r2, 0
+    JNE cd_neg
+    LI r5, 1
+cd_neg:
+    LI r4, pend_neg
+    LW r6, [r4]
+    CMPI r6, 0
+    JEQ cd_eval
+    LI r7, 1
+    SUB r5, r7, r5
+cd_eval:
+    CMPI r5, 0
+    JEQ cd_false
+    MOV r1, r3
+    LI r4, pend_pos
+    LW r2, [r4]
+    JMP blk_push
+cd_false:
+    LI r2, 1                  ; un si que no se cumple para en su sino o su fin;
+    CMPI r3, 1                ; un mientras, en su fin
+    JEQ cd_skip
+    LI r2, 2
+cd_skip:
+    LI r4, skip
+    SW r2, [r4]
+    LI r4, skip_nest
+    LI r2, 0
+    SW r2, [r4]
+    LI r0, 0
+    RET
+
+; blk_push: r1 = tipo, r2 = posicion -> r0 = 0, o -1 si ya hay NBLK. Usa r3 a r5.
+blk_push:
+    LI r4, nblk
+    LW r3, [r4]
+    CMPI r3, NBLK
+    JGE blk_push_full
+    ADD r5, r3, r3
+    ADD r5, r5, r5
+    LI r4, blk_type
+    ADD r4, r4, r5
+    SW r1, [r4]
+    LI r4, blk_pos
+    ADD r4, r4, r5
+    SW r2, [r4]
+    ADDI r3, r3, 1
+    LI r4, nblk
+    SW r3, [r4]
+    LI r0, 0
+    RET
+blk_push_full:
+    LI r0, -1
+    RET
+
+; blk_top: r1 = el tipo del bloque de arriba (0 si no hay), r2 = su posicion.
+; blk_pop lo saca. Usan r3 a r5.
+blk_top:
+    LI r1, 0
+    LI r4, nblk
+    LW r3, [r4]
+    CMPI r3, 0
+    JEQ blk_top_ret
+    ADDI r3, r3, -1
+    ADD r5, r3, r3
+    ADD r5, r5, r5
+    LI r4, blk_type
+    ADD r4, r4, r5
+    LW r1, [r4]
+    LI r4, blk_pos
+    ADD r4, r4, r5
+    LW r2, [r4]
+blk_top_ret:
+    RET
+blk_pop:
+    LI r4, nblk
+    LW r3, [r4]
+    CMPI r3, 0
+    JEQ blk_pop_ret
+    ADDI r3, r3, -1
+    SW r3, [r4]
+blk_pop_ret:
+    RET
+
+; script_stop: cierra el guion (si hay uno) y olvida sus bloques, su
+; condicion pendiente y sus argumentos. Usa r0, r1 y r4.
+script_stop:
+    LI r4, script_fd
+    LW r1, [r4]
+    CMPI r1, 0
+    JLT ss_reset
+    LI r0, SYS_CLOSE
+    SYSCALL
+    LI r4, script_fd
+    LI r1, -1
+    SW r1, [r4]
+ss_reset:
+    LI r1, 0
+    LI r4, nblk
+    SW r1, [r4]
+    LI r4, skip
+    SW r1, [r4]
+    LI r4, skip_nest
+    SW r1, [r4]
+    LI r4, pend
+    SW r1, [r4]
+    LI r4, sargc
+    SW r1, [r4]
+    RET
 
 ; ------------------------------------------------------------
 ; Guiones
@@ -321,6 +750,14 @@ line_long:
 ; Lee del guion el renglon que sigue. No muestra el indicador ni el
 ; renglon. Al llegar al final cierra el archivo y vuelve el teclado.
 script_line:
+    LI r0, SYS_INTR           ; con Ctrl+C se corta el guion entero
+    SYSCALL
+    CMPI r0, 0
+    JNE sl_intr
+    LI r4, script_pos         ; donde empieza el renglon, por si es un mientras
+    LW r2, [r4]
+    LI r4, line_pos
+    SW r2, [r4]
     LI r8, linebuf
     LI r9, 0
     LI r10, 0                 ; r10 = 1 si el renglon no entra
@@ -333,6 +770,10 @@ sl_read:
     SYSCALL
     CMPI r0, 1
     JNE sl_eof
+    LI r4, script_pos
+    LW r2, [r4]
+    ADDI r2, r2, 1
+    SW r2, [r4]
     LI r2, chbuf
     LB r2, [r2]
     CMPI r2, 10
@@ -350,14 +791,29 @@ sl_read:
 sl_over:
     LI r10, 1
     JMP sl_read
-sl_eof:
-    LI r1, script_fd
-    LW r1, [r1]
-    LI r0, SYS_CLOSE
-    SYSCALL
-    LI r1, script_fd
-    LI r2, -1
-    SW r2, [r1]
+sl_eof:                       ; si el ultimo renglon no tiene \n, se ejecuta y el
+    CMPI r9, 0                ; archivo se cierra a la vuelta siguiente (un fin
+    JNE sl_end                ; de mientras todavia puede volver atras)
+    CMPI r10, 0
+    JNE sl_end
+    LI r4, nblk               ; termino el guion: no puede quedar un bloque abierto
+    LW r2, [r4]
+    LI r4, skip
+    LW r3, [r4]
+    OR r2, r2, r3
+    CMPI r2, 0
+    JNE sl_open
+    CALL script_stop
+    JMP prompt
+sl_open:
+    LI r1, s_sc_open
+    JMP script_fail
+sl_intr:
+    LI r1, s_sc_intr
+    CALL u_puts
+    CALL script_stop
+    LI r2, 130
+    JMP code_set
 sl_end:
     ADD r2, r8, r9
     LI r3, 0
@@ -368,6 +824,10 @@ sl_end:
     JEQ prompt
     JMP have_line
 sl_long:                      ; un renglon cortado seria otra orden: no se ejecuta
+    LI r4, skip
+    LW r2, [r4]
+    CMPI r2, 0
+    JNE prompt
     LI r1, s_sc_long
     CALL u_puts
     JMP prompt
@@ -377,6 +837,9 @@ do_correr:
     LW r4, [r4]
     CMPI r4, 0
     JGE correr_nested
+    MOV r1, r10               ; correr ARCHIVO ARGS: los ARGS son $1..$9
+    CALL u_split
+    MOV r11, r0
     MOV r1, r10
     LI r2, 0
     LI r0, SYS_OPEN
@@ -385,15 +848,59 @@ do_correr:
     JLT correr_missing
     LI r4, script_fd
     SW r0, [r4]
+    CALL ss_reset
+    LI r4, script_pos
+    LI r2, 0
+    SW r2, [r4]
+    MOV r1, r11
+    LI r2, sargs
+    CALL copy
+    LI r5, sargs              ; corta los argumentos en palabras
+    LI r6, 0
+ca_word:
+    LB r2, [r5]
+    CMPI r2, ' '
+    JNE ca_start
+    ADDI r5, r5, 1
+    JMP ca_word
+ca_start:
+    CMPI r2, 0
+    JEQ ca_done
+    CMPI r6, 9
+    JGE ca_done
+    ADD r4, r6, r6
+    ADD r4, r4, r4
+    LI r3, sargv
+    ADD r3, r3, r4
+    SW r5, [r3]
+    ADDI r6, r6, 1
+ca_scan:
+    LB r2, [r5]
+    CMPI r2, 0
+    JEQ ca_done
+    CMPI r2, ' '
+    JEQ ca_cut
+    ADDI r5, r5, 1
+    JMP ca_scan
+ca_cut:
+    LI r2, 0
+    SB r2, [r5]
+    ADDI r5, r5, 1
+    JMP ca_word
+ca_done:
+    LI r4, sargc
+    SW r6, [r4]
+    LI r0, SYS_INTR           ; un Ctrl+C de antes no corta este guion
+    SYSCALL
     JMP prompt
 correr_nested:
     LI r1, s_sc_nested
     CALL u_puts
-    JMP prompt
+    JMP code_one
 correr_missing:
     LI r1, s_sc_missing
     CALL u_puts
-    JMP prompt
+    JMP code_one
 
 ; ------------------------------------------------------------
 ; Variables
@@ -456,7 +963,47 @@ ex_var:
     JNE ex_put
     ADDI r4, r10, 1           ; r4 = el nombre, r5 = su largo
     LI r5, 0
-    LB r2, [r4]               ; un nombre no empieza con un numero
+    LB r2, [r4]
+    CMPI r2, '?'              ; $? es el codigo de la ultima orden
+    JEQ ex_code
+    CMPI r2, '1'              ; $1..$9, en un guion, sus argumentos
+    JLT ex_digit
+    CMPI r2, '9'
+    JGT ex_digit
+    LI r3, script_fd
+    LW r3, [r3]
+    CMPI r3, 0
+    JLT ex_lit
+    ADDI r10, r10, 2
+    ADDI r2, r2, -49
+    LI r3, sargc
+    LW r3, [r3]
+    CMP r2, r3
+    JGE ex_loop               ; uno que no le pasaron no pega nada
+    ADD r2, r2, r2
+    ADD r2, r2, r2
+    LI r3, sargv
+    ADD r3, r3, r2
+    LW r4, [r3]
+    JMP ex_val
+ex_code:
+    ADDI r10, r10, 2
+    LI r3, last_code
+    LW r3, [r3]
+    LI r4, numbuf+4
+    LI r5, 0
+    SB r5, [r4]
+    LI r6, 10
+ex_code_digit:
+    ADDI r4, r4, -1
+    MOD r5, r3, r6
+    ADDI r5, r5, '0'
+    SB r5, [r4]
+    DIV r3, r3, r6
+    CMPI r3, 0
+    JNE ex_code_digit
+    JMP ex_val
+ex_digit:                     ; un nombre no empieza con un numero
     CMPI r2, '0'
     JLT ex_name
     CMPI r2, '9'
@@ -631,6 +1178,7 @@ as_free:
     JNE as_free
     LI r1, s_var_full
     CALL u_puts
+    CALL code_mark
     JMP as_yes
 as_write:
     LI r4, 0
@@ -659,10 +1207,12 @@ as_no:
 as_bad_name:
     LI r1, s_var_name
     CALL u_puts
+    CALL code_mark
     JMP as_yes
 as_bad_val:
     LI r1, s_var_val
     CALL u_puts
+    CALL code_mark
     JMP as_yes
 
 do_vars:
@@ -803,15 +1353,15 @@ rd_named:
 rd_twice:
     LI r1, s_rd_twice
     CALL u_puts
-    JMP prompt
+    JMP code_one
 rd_noname:
     LI r1, s_rd_noname
     CALL u_puts
-    JMP prompt
+    JMP code_one
 rd_missing:
     LI r1, s_rd_missing
     CALL u_puts
-    JMP prompt
+    JMP code_one
 rd_done:
     LI r11, 0
     LI r4, in_name
@@ -982,7 +1532,7 @@ pl_started:
     LI r13, 0
 pl_wait:
     CMP r13, r11
-    JGE prompt
+    JGE pl_code
     MOV r4, r13
     ADD r4, r4, r4
     ADD r4, r4, r4
@@ -993,6 +1543,20 @@ pl_wait:
     SYSCALL
     ADDI r13, r13, 1
     JMP pl_wait
+
+pl_code:                      ; el codigo de la tuberia es el del ultimo programa
+    ADDI r4, r11, -1
+    ADD r4, r4, r4
+    ADD r4, r4, r4
+    LI r5, pids
+    ADD r5, r5, r4
+    LW r1, [r5]
+    LI r0, SYS_CHILD
+    SYSCALL
+    CMPI r0, 0
+    JLT prompt
+    MOV r2, r0
+    JMP code_set
 
 pl_nospawn:                   ; no se pudo lanzar uno: se terminan los anteriores
     CMPI r13, 0
@@ -1011,23 +1575,23 @@ pl_nospawn_msg:
     CALL pl_close
     LI r1, s_pl_spawn
     CALL u_puts
-    JMP prompt
+    JMP code_one
 
 pl_nopipe:
     CALL pl_close
     LI r1, s_pl_pipes
     CALL u_puts
-    JMP prompt
+    JMP code_one
 
 pl_empty:
     LI r1, s_pl_empty
     CALL u_puts
-    JMP prompt
+    JMP code_one
 
 pl_many:
     LI r1, s_pl_many
     CALL u_puts
-    JMP prompt
+    JMP code_one
 
 ; Termina el texto en r13 y le saca los espacios del final.
 pl_trim:
@@ -1107,19 +1671,14 @@ do_salir:
     LB r2, [r1]
     CMPI r2, 0
     JEQ salir_no
-    LI r4, script_fd          ; si la orden vino de un guion, se lo cierra
-    LW r1, [r4]
-    CMPI r1, 0
-    JLT salir_go
-    LI r0, SYS_CLOSE
-    SYSCALL
+    CALL script_stop          ; si la orden vino de un guion, se lo cierra
 salir_go:
     LI r0, SYS_EXIT
     SYSCALL
 salir_no:
     LI r1, s_salir_no
     CALL u_puts
-    JMP prompt
+    JMP code_one
 
 do_cd:
     MOV r1, r10               ; cd solo vuelve a la raiz
@@ -1134,7 +1693,7 @@ cd_go:
     JEQ prompt
     LI r1, s_cd_err
     CALL u_puts
-    JMP prompt
+    JMP code_one
 
 do_matar:
     MOV r1, r10
@@ -1146,7 +1705,7 @@ do_matar:
     JEQ prompt
     LI r1, s_kill_err
     CALL u_puts
-    JMP prompt
+    JMP code_one
 
 .include "os/lib/ulib.inc"
 
@@ -1160,6 +1719,22 @@ c_cd:     .asciz "cd"
 c_vars:   .asciz "vars"
 c_correr: .asciz "correr"
 c_salir:  .asciz "salir"
+c_existe: .asciz "existe"
+c_igual:  .asciz "igual"
+c_si:     .asciz "si"
+c_sino:   .asciz "sino"
+c_fin:    .asciz "fin"
+c_mientras: .asciz "mientras"
+c_no:     .asciz "no"
+s_existe_uso: .asciz "uso: existe RUTA (para un si o un mientras)\n"
+s_kw_typed: .asciz "si, sino, mientras y fin van en un guion: escribilo en un archivo y correr ARCHIVO\n"
+s_kw_empty: .asciz "correr: falta la orden despues de si o mientras\n"
+s_sino_bad: .asciz "correr: un sino sin su si\n"
+s_fin_bad:  .asciz "correr: un fin sin su si ni su mientras\n"
+s_blk_full: .asciz "correr: hay mas de 8 bloques uno adentro de otro\n"
+s_seek_bad: .asciz "correr: no se pudo volver al mientras\n"
+s_sc_open:  .asciz "correr: falta un fin\n"
+s_sc_intr:  .asciz "correr: cortado con Ctrl+C\n"
 c_entrar: .asciz "entrar"
 s_claves: .asciz "/claves"
 s_no_login: .asciz "no se pudo correr entrar: la maquina pide usuario y clave y no hay con que\n"
@@ -1204,7 +1779,9 @@ s_help:
     .ascii "  matar PID   termina un proceso\n"
     .ascii "  cd CARPETA  entra a una carpeta (cd .. sube, cd solo vuelve a la raiz)\n"
     .ascii "  vars        muestra las variables\n"
-    .ascii "  correr ARCHIVO   ejecuta los renglones de un archivo (# es un comentario)\n"
+    .ascii "  correr ARCHIVO [ARGS]   ejecuta los renglones de un archivo; $1..$9 son los ARGS\n"
+    .ascii "  En un guion: si ORDEN ... sino ... fin, mientras ORDEN ... fin (si no ORDEN)\n"
+    .ascii "  existe RUTA, igual A B   para las condiciones; $? es el codigo de la ultima orden\n"
     .ascii "  salir       termina una shell abierta con como, o la sesion\n"
     .ascii "Cualquier otra palabra ejecuta el programa del disco con ese nombre:\n"
     .ascii "  ls [CARPETA]       archivos y carpetas de donde estas\n"
@@ -1270,6 +1847,23 @@ chbuf:    .space 4
 .align 4
 script_fd: .word -1           ; el guion que se esta corriendo, o -1
 out_app:   .word 0            ; la redireccion de salida es ">>"
+last_code: .word 0            ; $?: el codigo de salida de la ultima orden
+new_code:  .word 0            ; el de la orden que esta corriendo
+ran:       .word 0            ; 1 si corrio una orden desde el ultimo indicador
+pend:      .word 0            ; condicion que se esta evaluando: 1 si, 2 mientras
+pend_neg:  .word 0            ; 1 si tenia "no" adelante
+pend_pos:  .word 0            ; donde empieza su renglon en el guion
+skip:      .word 0            ; saltando: 1 hasta el sino o el fin, 2 hasta el fin
+skip_nest: .word 0            ; bloques abiertos adentro de lo que se saltea
+nblk:      .word 0
+blk_type:  .space NBLK*4      ; 1 si, 2 mientras
+blk_pos:   .space NBLK*4
+script_pos: .word 0           ; bytes leidos del guion
+line_pos:  .word 0            ; donde empieza el renglon que se esta ejecutando
+sargc:     .word 0            ; argumentos del guion
+sargv:     .space 9*4
+sargs:     .space 64
+numbuf:    .space 8
 vars:    .space NVAR*VAR_SIZE ; nombre[16] y texto[48]; libre si el nombre esta vacio
 .align 4
 stages:  .space NSTAGE*4      ; donde empieza cada programa de la tuberia

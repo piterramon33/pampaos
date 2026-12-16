@@ -31,6 +31,7 @@ func principal(args) {
   var n = 1;
   var c = 0;
   var con_archivo = 0;
+  var hay = 0;
   fd = -1;
   mientras (byte(args, i) != 0 && byte(args, i) != ' ') { i = i + 1; }
   si (byte(args, i) == ' ' && i > 0) {
@@ -39,7 +40,7 @@ func principal(args) {
     fd = abrir(args + i + 1, 0);
   }
   si (fd < 0 && (i == 0 || con_archivo || !por_tuberia(0))) {
-    escribir("uso: buscar PALABRA ARCHIVO, o en una tuberia: ls | buscar PALABRA\n");
+    codigo(1); escribir("uso: buscar PALABRA ARCHIVO, o en una tuberia: ls | buscar PALABRA\n");
     devolver;
   }
   mientras (c >= 0) {
@@ -51,6 +52,7 @@ func principal(args) {
     }
     ponerbyte(lin, i, 0);
     si (contiene(lin, args)) {
+      hay = 1;
       escribir_num(n);
       escribir(": ");
       escribir(lin);
@@ -59,4 +61,5 @@ func principal(args) {
     n = n + 1;
   }
   si (fd >= 0) { cerrar(fd); }
+  si (hay == 0) { codigo(1); }   // para un guion: si buscar PALABRA ARCHIVO
 }

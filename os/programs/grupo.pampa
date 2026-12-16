@@ -103,7 +103,7 @@ func principal(args) {
   }
   u = u_numero(quien);
   si (u < 1) {
-    escribir("grupo: no existe ese usuario (el sistema no tiene grupo)\n");
+    codigo(1); escribir("grupo: no existe ese usuario (el sistema no tiene grupo)\n");
     devolver;
   }
   si (byte(args, i) == 0) {
@@ -111,7 +111,7 @@ func principal(args) {
     devolver;
   }
   si (usuario() != 0) {
-    escribir("grupo: solo el sistema arma los grupos\n");
+    codigo(1); escribir("grupo: solo el sistema arma los grupos\n");
     devolver;
   }
   g = 0;
@@ -120,14 +120,14 @@ func principal(args) {
     mientras (byte(args, i + n) != 0) {
       c = byte(args, i + n);
       si (n >= 15 || !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9' && n > 0))) {
-        escribir("grupo: el nombre va en minusculas y numeros, empieza con una letra y tiene hasta 15\n");
+        codigo(1); escribir("grupo: el nombre va en minusculas y numeros, empieza con una letra y tiene hasta 15\n");
         devolver;
       }
       n = n + 1;
     }
     c = dueno_de("/grupos");
     si (destino_de("/grupos", u_tmp) >= 0 || (c >= 0 && (c & 7) != 0)) {
-      escribir("grupo: el archivo /grupos no es del sistema y no vale: borralo y arma los grupos de nuevo\n");
+      codigo(1); escribir("grupo: el archivo /grupos no es del sistema y no vale: borralo y arma los grupos de nuevo\n");
       devolver;
     }
     u_cargar_de("/grupos");
@@ -142,12 +142,12 @@ func principal(args) {
         g = g + 1;
       }
       si (g > 7) {
-        escribir("grupo: no hay lugar para mas grupos (son siete)\n");
+        codigo(1); escribir("grupo: no hay lugar para mas grupos (son siete)\n");
         devolver;
       }
       fd = abrir("/grupos", 2);
       si (fd < 0) {
-        escribir("grupo: no se pudo escribir el archivo /grupos\n");
+        codigo(1); escribir("grupo: no se pudo escribir el archivo /grupos\n");
         devolver;
       }
       ponerbyte(renglon, 0, '0' + g);
@@ -157,12 +157,12 @@ func principal(args) {
       c = grabar(fd, renglon, 3 + n);
       cerrar(fd);
       si (c != 3 + n) {
-        escribir("grupo: el disco se lleno\n");
+        codigo(1); escribir("grupo: el disco se lleno\n");
         devolver;
       }
     }
   }
   si (grupo(u, g) < 0) {
-    escribir("grupo: no se pudo\n");
+    codigo(1); escribir("grupo: no se pudo\n");
   }
 }
