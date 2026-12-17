@@ -337,3 +337,42 @@ test('un guion se puede escribir con el editor de PampaOS y correrlo', async () 
   assert.equal(m.run('correr tarea'), WC_HOLA);
   assert.equal(m.file('saludo'), HOLA);
 });
+
+test('historial: flecha arriba y abajo traen las ordenes escritas, y historial las lista', async () => {
+  const m = await machine({ guion: 'escribir g1 x\nescribir g2 x\n' });
+  const UP = 19;
+  const DOWN = 20;
+  // Escribe teclas (letras o códigos) y devuelve lo que salió hasta el indicador.
+  const keys = (...k) => {
+    m.mark = m.out.length;
+    for (const x of k) for (const c of typeof x === 'number' ? [x] : [...x].map((ch) => ch.charCodeAt(0))) m.cpu.pushKey(c);
+    return m.until((s) => s.endsWith('pampa> '), LONG).replace(/pampa> $/, '');
+  };
+  assert.equal(m.run('historial'), '1  historial\n');
+  m.run('escribir a uno');
+  m.run('cat a');
+  m.run('cat a'); // dos iguales seguidas quedan una vez
+  m.run('correr guion'); // lo que corre un guion no entra
+  assert.equal(m.run('historial'), '1  historial\n2  escribir a uno\n3  cat a\n4  correr guion\n5  historial\n');
+  // arriba trae la última y la muestra como si se la hubiera escrito
+  assert.equal(keys(UP, UP, 10), 'historial\b\b\b\b\b\b\b\b\bcorrer guion\n');
+  // (la que se trajo y se ejecutó vuelve a entrar: es la más nueva)
+  assert.equal(keys(UP, UP, UP, UP, 10), 'correr guion\b\b\b\b\b\b\b\b\b\b\b\bhistorial\b\b\b\b\b\b\b\b\bcorrer guion\b\b\b\b\b\b\b\b\b\b\b\bcat a\nuno\n');
+  // abajo vuelve, y abajo del todo queda el renglón vacío para escribir
+  assert.equal(keys(UP, UP, DOWN, 10), 'cat a\b\b\b\b\bcorrer guion\b\b\b\b\b\b\b\b\b\b\b\bcat a\nuno\n');
+  assert.equal(keys(UP, DOWN, DOWN, 'hola', 10), `cat a\b\b\b\b\bhola\n${HOLA}`);
+  // más arriba que la primera no hace nada, y se puede seguir escribiendo después de traer una
+  m.run('escribir b');
+  assert.equal(keys(UP, ' dos', 10), 'escribir b dos\n');
+  assert.equal(m.file('b'), 'dos\n');
+  // recuerda las últimas 16
+  for (let i = 0; i < 20; i++) m.run(`escribir n${i} x`);
+  const lista = m.run('historial').split('\n').filter(Boolean);
+  assert.equal(lista.length, 16);
+  assert.equal(lista[0], '1  escribir n5 x');
+  assert.equal(lista[15], '16  historial');
+  // un renglón que no entra no queda
+  m.run(`escribir f ${'z'.repeat(70)}`);
+  assert.equal(m.run('historial').split('\n').filter(Boolean).pop(), '16  historial');
+  assert.equal(m.file('g1'), 'x\n');
+});

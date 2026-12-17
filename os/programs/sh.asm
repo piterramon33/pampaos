@@ -22,6 +22,7 @@
 .equ VNAME, 16                ; nombre de una variable, con el 0
 .equ VVAL, 48                 ; su texto, con el 0
 .equ VAR_SIZE, 64
+.equ NHIST, 16                ; ordenes que recuerda el historial
 .equ NBLK, 8                  ; bloques uno adentro de otro en un guion
 
 start:
@@ -166,6 +167,9 @@ prompt_plain:
     LI r1, s_prompt
     CALL u_puts
 prompt_read:
+    LI r4, hpos               ; cada renglon empieza sin mirar el historial
+    LI r2, 0
+    SW r2, [r4]
     LI r8, linebuf            ; r8 = inicio de la linea
     LI r9, 0                  ; r9 = largo
     LI r11, 0                 ; r11 = 1 si alguna tecla ya no entro
@@ -177,6 +181,10 @@ read_key:
     JEQ line_done
     CMPI r0, 8
     JEQ backspace
+    CMPI r0, 19               ; flecha arriba y abajo: el historial
+    JEQ hist_up
+    CMPI r0, 20
+    JEQ hist_down
     CMPI r0, 32               ; ignora otros caracteres de control
     JLT read_key
     CMPI r0, 127              ; y suprimir
@@ -212,6 +220,7 @@ line_done:
     JNE key_long
     CMPI r9, 0
     JEQ prompt
+    CALL hist_add             ; lo que se escribe en el teclado queda en el historial
 
 have_line:                    ; hay una linea en linebuf
     LI r8, linebuf
@@ -353,6 +362,11 @@ find_bar:
     CMPI r0, 0
     JEQ do_salir
     MOV r1, r8
+    LI r2, c_historial
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ do_historial
+    MOV r1, r8
     LI r2, c_existe
     CALL u_strcmp
     CMPI r0, 0
@@ -388,6 +402,127 @@ not_found:
     CALL u_puts
     LI r2, 127
     JMP code_set
+
+; ------------------------------------------------------------
+; Historial: las ultimas NHIST ordenes escritas en el teclado, en una rueda.
+; hpos es cuantas para atras se esta mirando (0: el renglon nuevo).
+; ------------------------------------------------------------
+hist_up:
+    LI r4, hpos
+    LW r2, [r4]
+    LI r5, hcount
+    LW r3, [r5]
+    CMP r2, r3
+    JGE read_key
+    ADDI r2, r2, 1
+    SW r2, [r4]
+    JMP hist_show
+hist_down:
+    LI r4, hpos
+    LW r2, [r4]
+    CMPI r2, 0
+    JEQ read_key
+    ADDI r2, r2, -1
+    SW r2, [r4]
+hist_show:                    ; borra lo que se ve y pone la orden de hpos
+    CMPI r9, 0
+    JEQ hs_load
+    ADDI r9, r9, -1
+    LI r1, 8
+    CALL u_putc
+    JMP hist_show
+hs_load:
+    LI r11, 0
+    LI r4, hpos
+    LW r1, [r4]
+    CMPI r1, 0
+    JEQ read_key
+    CALL hist_entry
+    MOV r6, r0
+hs_copy:
+    LB r2, [r6]
+    CMPI r2, 0
+    JEQ read_key
+    ADD r3, r8, r9
+    SB r2, [r3]
+    ADDI r9, r9, 1
+    MOV r1, r2
+    CALL u_putc
+    ADDI r6, r6, 1
+    JMP hs_copy
+
+; hist_entry: r1 = cuantas para atras (1 la ultima) -> r0 = esa orden. Usa r3 a r5.
+hist_entry:
+    LI r4, hhead
+    LW r3, [r4]
+    SUB r3, r3, r1
+    ADDI r3, r3, NHIST
+    LI r5, NHIST
+    MOD r3, r3, r5
+    LI r5, 64
+    MUL r3, r3, r5
+    LI r0, hist
+    ADD r0, r0, r3
+    RET
+
+; hist_add: guarda la linea de linebuf, salvo que sea igual a la ultima. Usa r0 a r7.
+hist_add:
+    LI r4, hcount
+    LW r2, [r4]
+    CMPI r2, 0
+    JEQ ha_put
+    LI r1, 1
+    CALL hist_entry
+    MOV r2, r0
+    LI r1, linebuf
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ ha_ret
+ha_put:
+    LI r4, hhead
+    LW r3, [r4]
+    LI r5, 64
+    MUL r3, r3, r5
+    LI r2, hist
+    ADD r2, r2, r3
+    LI r1, linebuf
+    CALL copy
+    LI r4, hhead
+    LW r3, [r4]
+    ADDI r3, r3, 1
+    LI r5, NHIST
+    MOD r3, r3, r5
+    SW r3, [r4]
+    LI r4, hcount
+    LW r2, [r4]
+    CMPI r2, NHIST
+    JGE ha_ret
+    ADDI r2, r2, 1
+    SW r2, [r4]
+ha_ret:
+    RET
+
+; historial: las ordenes guardadas, de la mas vieja a la mas nueva.
+do_historial:
+    LI r4, hcount
+    LW r11, [r4]
+    LI r12, 1
+dh_loop:
+    CMPI r11, 0
+    JEQ prompt
+    MOV r1, r12
+    CALL u_putdec
+    LI r1, s_two
+    CALL u_puts
+    MOV r1, r11
+    CALL hist_entry
+    MOV r1, r0
+    CALL u_puts
+    LI r1, 10
+    CALL u_putc
+    ADDI r11, r11, -1
+    ADDI r12, r12, 1
+    JMP dh_loop
 
 key_long:
     LI r1, s_key_long
@@ -1720,6 +1855,8 @@ c_vars:   .asciz "vars"
 c_correr: .asciz "correr"
 c_salir:  .asciz "salir"
 c_existe: .asciz "existe"
+c_historial: .asciz "historial"
+s_two:    .asciz "  "
 c_igual:  .asciz "igual"
 c_si:     .asciz "si"
 c_sino:   .asciz "sino"
@@ -1783,6 +1920,7 @@ s_help:
     .ascii "  En un guion: si ORDEN ... sino ... fin, mientras ORDEN ... fin (si no ORDEN)\n"
     .ascii "  existe RUTA, igual A B   para las condiciones; $? es el codigo de la ultima orden\n"
     .ascii "  salir       termina una shell abierta con como, o la sesion\n"
+    .ascii "  historial   las ultimas 16 ordenes (flecha arriba y abajo las traen de vuelta)\n"
     .ascii "Cualquier otra palabra ejecuta el programa del disco con ese nombre:\n"
     .ascii "  ls [CARPETA]       archivos y carpetas de donde estas\n"
     .ascii "  cat ARCHIVO        muestra un archivo\n"
@@ -1864,6 +2002,10 @@ sargc:     .word 0            ; argumentos del guion
 sargv:     .space 9*4
 sargs:     .space 64
 numbuf:    .space 8
+hpos:      .word 0            ; historial: cuantas para atras se esta mirando
+hhead:     .word 0            ; donde va la proxima orden
+hcount:    .word 0            ; cuantas hay
+hist:      .space NHIST*64
 vars:    .space NVAR*VAR_SIZE ; nombre[16] y texto[48]; libre si el nombre esta vacio
 .align 4
 stages:  .space NSTAGE*4      ; donde empieza cada programa de la tuberia
