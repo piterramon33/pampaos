@@ -1,0 +1,28 @@
+// entorno [NOMBRE]: las variables del shell, que heredan los programas que
+// lanza (y los que esos lancen). Con un nombre, el valor de esa. Muestra
+// variable(): un programa lee asi lo que se le dejo en una variable.
+//   d=docs/nota
+//   entorno
+//   entorno d
+
+func principal(args) {
+  var b[132];           // 132 numeros = 528 bytes: todas las variables
+  var i = 0;
+  si (byte(args, 0) != 0) {
+    si (variable(args, b) < 0) {
+      codigo(1);
+      escribir("entorno: no hay una variable con ese nombre\n");
+      devolver;
+    }
+    escribir(b);
+    escribir("\n");
+    devolver;
+  }
+  variable(0, b);
+  mientras (byte(b, i) != 0 && i < 528) {
+    escribir(b + i);
+    escribir("\n");
+    mientras (byte(b, i) != 0) { i = i + 1; }
+    i = i + 1;
+  }
+}

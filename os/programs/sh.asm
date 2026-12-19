@@ -22,10 +22,14 @@
 .equ VNAME, 16                ; nombre de una variable, con el 0
 .equ VVAL, 48                 ; su texto, con el 0
 .equ VAR_SIZE, 64
+.equ ENV_SIZE, 528            ; lo que el kernel guarda de las variables de un proceso
 .equ NHIST, 16                ; ordenes que recuerda el historial
 .equ NBLK, 8                  ; bloques uno adentro de otro en un guion
 
 start:
+    PUSH r1                   ; empieza con las variables que heredo
+    CALL env_load
+    POP r1
     LB r2, [r1]               ; "sh NOMBRE" es una shell dentro de otra (la lanza
     CMPI r2, 0                ; como): NOMBRE va en el indicador y salir la termina
     JEQ first
@@ -1334,6 +1338,7 @@ as_wname_end:
     ADDI r2, r12, VNAME
     CALL copy
 as_yes:
+    CALL env_sync             ; los programas que se lancen heredan las variables
     LI r0, 1
     RET
 as_no:
@@ -1349,6 +1354,110 @@ as_bad_val:
     CALL u_puts
     CALL code_mark
     JMP as_yes
+
+; env_load: carga como variables propias las que heredo del que la lanzo
+; (una shell abierta con como tiene las de la shell de la que salio). Usa r0 a r7.
+env_load:
+    LI r1, 0
+    LI r2, envbuf
+    LI r0, SYS_GETENV
+    SYSCALL
+    CMPI r0, 0
+    JNE el_ret
+    LI r4, envbuf
+    LI r5, vars
+    LI r7, NVAR
+el_entry:
+    LB r2, [r4]
+    CMPI r2, 0
+    JEQ el_ret
+    CMPI r7, 0
+    JEQ el_ret
+    LI r6, 0
+el_name:
+    LB r2, [r4]
+    CMPI r2, 0
+    JEQ el_bad
+    CMPI r2, '='
+    JEQ el_value
+    CMPI r6, VNAME-1
+    JGE el_bad
+    ADD r3, r5, r6
+    SB r2, [r3]
+    ADDI r6, r6, 1
+    ADDI r4, r4, 1
+    JMP el_name
+el_value:
+    CMPI r6, 0
+    JEQ el_bad
+    ADD r3, r5, r6
+    LI r2, 0
+    SB r2, [r3]
+    ADDI r4, r4, 1
+    LI r6, 0
+el_val:
+    LB r2, [r4]
+    CMPI r2, 0
+    JEQ el_vend
+    CMPI r6, VVAL-1
+    JGE el_vend
+    ADDI r3, r5, VNAME
+    ADD r3, r3, r6
+    SB r2, [r3]
+    ADDI r6, r6, 1
+    ADDI r4, r4, 1
+    JMP el_val
+el_vend:
+    ADDI r3, r5, VNAME
+    ADD r3, r3, r6
+    LI r2, 0
+    SB r2, [r3]
+    ADDI r5, r5, VAR_SIZE
+    ADDI r7, r7, -1
+    JMP el_skip
+el_bad:                       ; uno que no se entiende no se carga
+    LI r2, 0
+    SB r2, [r5]
+el_skip:
+    LB r2, [r4]
+    ADDI r4, r4, 1
+    CMPI r2, 0
+    JNE el_skip
+    JMP el_entry
+el_ret:
+    RET
+
+; env_sync: le pasa al kernel las variables ("NOMBRE=VALOR", una atras de
+; otra): son las que heredan los programas que lanza. Usa r0 a r7.
+env_sync:
+    LI r6, envbuf
+    LI r5, vars
+    LI r7, NVAR
+es_slot:
+    LB r2, [r5]
+    CMPI r2, 0
+    JEQ es_next
+    MOV r1, r5
+    MOV r2, r6
+    CALL copy
+    LI r3, '='
+    SB r3, [r2]
+    ADDI r2, r2, 1
+    ADDI r1, r5, VNAME
+    CALL copy
+    ADDI r6, r2, 1
+es_next:
+    ADDI r5, r5, VAR_SIZE
+    ADDI r7, r7, -1
+    CMPI r7, 0
+    JNE es_slot
+    LI r3, 0
+    SB r3, [r6]
+    LI r1, envbuf
+    LI r2, ENV_SIZE
+    LI r0, SYS_SETENV
+    SYSCALL
+    RET
 
 do_vars:
     LI r11, vars
@@ -1940,6 +2049,7 @@ s_help:
     .ascii "  dueno ARCHIVO [USUARIO]   de quien es, o se lo da a otro (solo el sistema)\n"
     .ascii "  permiso ARCHIVO comun|privado|compartido|grupo   que pueden hacerle los demas\n"
     .ascii "  grupo [USUARIO [GRUPO]]   en que grupo esta cada uno, o lo pone en uno\n"
+    .ascii "  entorno [NOMBRE]   las variables, que heredan los programas que se lanzan\n"
     .ascii "  df                 espacio libre en el disco\n"
     .ascii "  hola, contar, primos, crash, bucle\n"
     .ascii "Escritos en Pampa, el lenguaje de PampaOS:\n"
@@ -2006,6 +2116,7 @@ hpos:      .word 0            ; historial: cuantas para atras se esta mirando
 hhead:     .word 0            ; donde va la proxima orden
 hcount:    .word 0            ; cuantas hay
 hist:      .space NHIST*64
+envbuf:    .space ENV_SIZE
 vars:    .space NVAR*VAR_SIZE ; nombre[16] y texto[48]; libre si el nombre esta vacio
 .align 4
 stages:  .space NSTAGE*4      ; donde empieza cada programa de la tuberia

@@ -115,6 +115,7 @@
 .equ NPROC,     8             ; maximo de procesos
 .equ PROC_MEM,  0x8000        ; memoria de cada proceso (32 KB)
 .equ PROG_MAX,  0x7000        ; tamano maximo de un programa (56 sectores)
+.equ ENV_SIZE,  528           ; las variables que hereda un proceso: "NOMBRE=VALOR" con su 0, uno atras de otro
 .equ ARG_MAX,   64            ; argumentos de un programa, con el 0 final
 
 ; Bloque de control de proceso (PCB)
@@ -666,6 +667,10 @@ sys_entry:
     JEQ sys_link
     CMPI r0, SYS_NLINK
     JEQ sys_nlink
+    CMPI r0, SYS_SETENV
+    JEQ sys_setenv
+    CMPI r0, SYS_GETENV
+    JEQ sys_getenv
     CMPI r0, SYS_CODE
     JEQ sys_code
     CMPI r0, SYS_CHILD
@@ -864,8 +869,161 @@ sys_spawn_out:
     ADDI r6, r6, 1
     SW r6, [r5+PI_WRITERS]
 sys_spawn_end:
+    CALL env_base             ; y una copia de las variables del que lo lanza
+    MOV r3, r10
+    LI r2, ENV_SIZE
+    MUL r4, r9, r2
+    LI r2, env_table
+    ADD r4, r4, r2
+    LI r5, ENV_SIZE/4
+env_copy:
+    LW r6, [r3]
+    SW r6, [r4]
+    ADDI r3, r3, 4
+    ADDI r4, r4, 4
+    ADDI r5, r5, -1
+    CMPI r5, 0
+    JNE env_copy
     MOV r0, r9
     JMP sys_ret
+
+; env_base: r10 = las variables del proceso que llama. Usa r0 a r2.
+env_base:
+    MOV r1, r8
+    CALL pid_of
+    LI r2, ENV_SIZE
+    MUL r0, r0, r2
+    LI r10, env_table
+    ADD r10, r10, r0
+    RET
+
+; setenv: r1 = las variables ("NOMBRE=VALOR" con su 0, uno atras de otro, y
+; un 0 mas al final), r2 = cuantos bytes (hasta ENV_SIZE). Reemplazan a las
+; que tenia el proceso; las heredan los que lance despues.
+sys_setenv:
+    MOV r11, r1
+    MOV r12, r2
+    CMPI r12, 1
+    JLT sys_err
+    CMPI r12, ENV_SIZE
+    JGT sys_err
+    MOV r2, r11
+    MOV r3, r12
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r11, r0
+    CALL env_base
+    MOV r1, r10
+    LI r2, ENV_SIZE
+    CALL memzero
+    LI r5, 0
+setenv_copy:
+    ADD r6, r11, r5
+    LB r2, [r6]
+    ADD r6, r10, r5
+    SB r2, [r6]
+    ADDI r5, r5, 1
+    CMP r5, r12
+    JLT setenv_copy
+    LI r2, ENV_SIZE-1         ; siempre termina
+    ADD r6, r10, r2
+    LI r2, 0
+    SB r2, [r6]
+    JMP sys_ok
+
+; getenv: r1 = nombre, r2 = bufer de 48 bytes -> deja el valor y devuelve su
+; largo, o -1 si no hay una variable con ese nombre. Con r1 = 0, r2 = bufer
+; de ENV_SIZE bytes: deja todas, como las guarda setenv, y devuelve 0.
+sys_getenv:
+    MOV r11, r2
+    CMPI r1, 0
+    JEQ getenv_all
+    LI r2, envname
+    LI r3, 32
+    CALL copy_user_str
+    CMPI r0, 0
+    JNE sys_err
+    MOV r2, r11
+    LI r3, 48
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r12, r0
+    CALL env_base
+    MOV r9, r10
+    LI r13, ENV_SIZE
+    ADD r13, r13, r10
+ge_entry:
+    CMP r9, r13
+    JGEU sys_err
+    LB r2, [r9]
+    CMPI r2, 0
+    JEQ sys_err
+    LI r4, envname
+ge_cmp:
+    LB r2, [r4]
+    CMPI r2, 0
+    JEQ ge_name_end
+    CMP r9, r13
+    JGEU sys_err
+    LB r3, [r9]
+    CMP r2, r3
+    JNE ge_skip
+    ADDI r4, r4, 1
+    ADDI r9, r9, 1
+    JMP ge_cmp
+ge_name_end:
+    LB r3, [r9]
+    CMPI r3, '='
+    JNE ge_skip
+    ADDI r9, r9, 1
+    LI r5, 0
+ge_copy:
+    CMP r9, r13
+    JGEU ge_done
+    LB r2, [r9]
+    CMPI r2, 0
+    JEQ ge_done
+    CMPI r5, 47
+    JGE ge_done
+    ADD r6, r12, r5
+    SB r2, [r6]
+    ADDI r5, r5, 1
+    ADDI r9, r9, 1
+    JMP ge_copy
+ge_done:
+    ADD r6, r12, r5
+    LI r2, 0
+    SB r2, [r6]
+    MOV r0, r5
+    JMP sys_ret
+ge_skip:                      ; pasa al que sigue
+    CMP r9, r13
+    JGEU sys_err
+    LB r2, [r9]
+    ADDI r9, r9, 1
+    CMPI r2, 0
+    JNE ge_skip
+    JMP ge_entry
+getenv_all:
+    MOV r2, r11
+    LI r3, ENV_SIZE
+    CALL ubuf_check
+    CMPI r0, 0
+    JEQ sys_err
+    MOV r12, r0
+    CALL env_base
+    LI r5, 0
+ga_copy:
+    ADD r6, r10, r5
+    LB r2, [r6]
+    ADD r6, r12, r5
+    SB r2, [r6]
+    ADDI r5, r5, 1
+    CMPI r5, ENV_SIZE
+    JLT ga_copy
+    JMP sys_ok
 
 sys_puts:
     LW r9, [r8+P_OUT]
@@ -6824,6 +6982,8 @@ lk_parent:  .word 0           ; carpeta donde busca fs_lookup (0 la raiz)
 path_slash: .word 0           ; la ultima ruta recorrida tenia alguna barra
 pathbuf:    .space PATH_MAX
 argbuf:     .space ARG_MAX
+envname:    .space 32         ; el nombre que busca getenv
+env_table:  .space NPROC*ENV_SIZE
 ftable:     .space NFILES*F_SIZE
 proc_table: .space NPROC*P_SIZE
 kstack:     .space 1024

@@ -257,3 +257,50 @@ test('en una shell abierta con como, Ctrl+C corta su guion y no la saca', async 
   for (const ch of 'quien\n') m.cpu.pushKey(ch.charCodeAt(0));
   assert.equal(m.until((s) => s.endsWith('ana> '), LONG), 'quien\nana\nana> ');
 });
+
+test('las variables del shell las heredan los programas que lanza, y una shell abierta con como', async () => {
+  const LEE = 'func principal(args) { var b[12]; var n = variable(args, b); escribir_num(n); si (n >= 0) { escribir(" "); escribir(b); } escribir("\\n"); }';
+  const HOSTIL = 'func principal(args) { escribir_num(variable("x", 4000000)); escribir(" "); escribir_num(variable(0, 4000000)); escribir(" "); escribir_num(variable(4000000, 0)); escribir("\\n"); }';
+  const m = await machine({ g: 'lee d\ny=del guion\nentorno y\n' }, { pampa: { lee: LEE, hostil: HOSTIL } });
+  assert.equal(m.run('entorno'), '');
+  assert.equal(m.run('lee d'), '-1\n');
+  m.run('d=docs/nota');
+  m.run('x=hola mundo');
+  assert.equal(m.run('entorno'), 'd=docs/nota\nx=hola mundo\n');
+  assert.equal(m.run('entorno d'), 'docs/nota\n');
+  assert.equal(m.run('entorno nada'), 'entorno: no hay una variable con ese nombre\n');
+  assert.equal(m.code(), 1);
+  assert.equal(m.run('lee x'), '10 hola mundo\n');
+  assert.equal(m.run('lee xx'), '-1\n'); // el nombre entero, no el principio
+  assert.equal(m.run('lee dd'), '-1\n');
+  assert.equal(m.run('hola | lee d'), '9 docs/nota\n'); // en una tubería también
+  assert.equal(m.run('correr g'), '9 docs/nota\ndel guion\n'); // y en un guion, con lo que el guion asigna
+  // cambiar o borrar una se ve en el programa siguiente
+  m.run('d=otra');
+  assert.equal(m.run('lee d'), '4 otra\n');
+  m.run('d=');
+  assert.equal(m.run('lee d'), '-1\n');
+  // una shell abierta con como empieza con las variables de la de afuera; lo que cambia queda adentro
+  m.run('usuario ana');
+  assert.equal(m.run('como ana lee x'), '10 hola mundo\n');
+  m.mark = m.out.length;
+  for (const ch of 'como ana\n') m.cpu.pushKey(ch.charCodeAt(0));
+  m.until((s) => s.endsWith('ana> '), LONG);
+  const inside = (line) => { m.mark = m.out.length; for (const ch of line + '\n') m.cpu.pushKey(ch.charCodeAt(0)); return m.until((s) => s.endsWith('ana> ') || s.endsWith('pampa> '), LONG).slice(line.length + 1).replace(/(ana|pampa)> $/, ''); };
+  assert.equal(inside('vars'), 'x=hola mundo\ny=del guion\n');
+  assert.equal(inside('escribir f $x'), '');
+  assert.equal(inside('x=de ana'), '');
+  assert.equal(inside('lee x'), '6 de ana\n');
+  inside('salir');
+  assert.equal(m.run('lee x'), '10 hola mundo\n');
+  assert.equal(m.file('f'), 'hola mundo\n');
+  // ocho variables con el nombre más largo y el valor más largo que entra en un renglón
+  m.run('x=');
+  m.run('y=');
+  for (let i = 0; i < 8; i++) assert.equal(m.run(`${'n'.repeat(14)}${i}=${String(i).repeat(46)}`), '');
+  assert.equal(m.run('entorno').split('\n').filter(Boolean).length, 8);
+  assert.equal(m.run(`lee ${'n'.repeat(14)}7`), `46 ${'7'.repeat(46)}\n`);
+  // punteros que no son del programa: error, y la máquina sigue
+  assert.equal(m.run('hostil'), '-1 -1 -1\n');
+  assert.equal(m.run('hola'), HOLA);
+});

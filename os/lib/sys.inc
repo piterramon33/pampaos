@@ -121,5 +121,9 @@
                       ; bien); 0 o -1. El kernel pone 128 si termina por una falla, 129 si lo termina otro y 130 con Ctrl+C
 .equ SYS_CHILD, 67    ; r1 = pid de un proceso que uno lanzo y ya termino: devuelve su codigo, o -1 si sigue corriendo
 .equ SYS_INTR, 68     ; devuelve 1 si se apreto Ctrl+C desde la ultima vez que se pregunto (solo le llega a una shell)
+.equ SYS_SETENV, 69   ; r1 = las variables ("NOMBRE=VALOR" con su 0, una atras de otra, y un 0 mas), r2 = bytes (hasta 528):
+                      ; reemplazan a las del proceso, y las heredan los que lance despues; 0 o -1
+.equ SYS_GETENV, 70   ; r1 = nombre, r2 = bufer de 48 bytes: deja el valor de esa variable y devuelve su largo, o -1.
+                      ; Con r1 = 0 y un bufer de 528 bytes, deja todas como las guarda SYS_SETENV y devuelve 0
 .equ SYS_RMTREE, 49   ; r1 = ruta: borra una carpeta con todo lo que tiene adentro (o un archivo, como SYS_UNLINK); 0 o -1.
                       ; No borra nada si adentro hay un archivo abierto o un proceso parado; la raiz no se puede nombrar
