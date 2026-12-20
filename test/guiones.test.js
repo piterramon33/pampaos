@@ -304,3 +304,60 @@ test('las variables del shell las heredan los programas que lanza, y una shell a
   assert.equal(m.run('hostil'), '-1 -1 -1\n');
   assert.equal(m.run('hola'), HOLA);
 });
+
+test('calc guarda una cuenta en una variable, y menor y mayor comparan numeros', async () => {
+  const suma = ['i=0', 's=0', 'mientras menor $i 5', '  calc i $i + 1', '  calc s $s + $i', 'fin', 'escribir r suma $s en $i vueltas',
+    'si mayor $s 10', '  escribir r2 grande', 'sino', '  escribir r2 chica', 'fin', 'si no menor $i 5', '  escribir r3 llego', 'fin'].join('\n');
+  const m = await machine({ suma });
+  const calc = (expr) => { assert.equal(m.run(`calc v ${expr}`), '', expr); assert.equal(m.code(), 0, expr); return m.run('entorno v'); };
+  assert.equal(calc('2 + 3'), '5\n');
+  assert.equal(calc('2 - 3'), '-1\n');
+  assert.equal(calc('-4 * 5'), '-20\n');
+  assert.equal(calc('-20 / 3'), '-6\n'); // descarta el resto
+  assert.equal(calc('20 / 3'), '6\n');
+  assert.equal(calc('20 % 3'), '2\n');
+  assert.equal(calc('-7 % 3'), '-1\n');
+  assert.equal(calc('0 - 0'), '0\n');
+  assert.equal(calc('7   +   8'), '15\n');
+  assert.equal(calc('2147483647 + 1'), '-2147483648\n'); // 32 bits: da la vuelta
+  assert.equal(calc('-2147483648 - 1'), '2147483647\n');
+  m.run('n=41');
+  assert.equal(calc('$n + 1'), '42\n');
+  assert.equal(m.run('calc n $n + 1'), '');
+  assert.equal(m.run('entorno n'), '42\n'); // la heredan los programas, como cualquier variable
+  // lo que no es una cuenta no cambia la variable y deja 1
+  m.run('calc v 7 + 0');
+  for (const [expr, out] of [
+    ['1 / 0', 'calc: no se puede dividir por cero\n'], ['1 % 0', 'calc: no se puede dividir por cero\n'],
+    ['a + 1', 'calc: eso no es un numero entero\n'], ['1 + b', 'calc: eso no es un numero entero\n'], ['1.5 + 1', 'calc: eso no es un numero entero\n'],
+    ['12345678901 + 1', 'calc: eso no es un numero entero\n'], ['- + 1', 'calc: eso no es un numero entero\n'],
+    ['1 +', 'uso: calc NOMBRE A OP B, con OP + - * / o %: calc i $i + 1\n'], ['1', 'uso: calc NOMBRE A OP B, con OP + - * / o %: calc i $i + 1\n'],
+    ['1 ^ 2', 'uso: calc NOMBRE A OP B, con OP + - * / o %: calc i $i + 1\n'], ['1 +2', 'uso: calc NOMBRE A OP B, con OP + - * / o %: calc i $i + 1\n'],
+    ['1 + 2 + 3', 'uso: calc NOMBRE A OP B, con OP + - * / o %: calc i $i + 1\n'],
+  ]) {
+    assert.equal(m.run(`calc v ${expr}`), out, expr);
+    assert.equal(m.code(), 1, expr);
+    assert.equal(m.run('entorno v'), '7\n', expr);
+  }
+  assert.match(m.run('calc'), /^uso: calc/);
+  assert.match(m.run('calc 9x 1 + 1'), /^uso: calc/);
+  assert.match(m.run('calc a.b 1 + 1'), /^uso: calc/);
+  assert.equal(m.run(`calc ${'n'.repeat(16)} 1 + 1`), 'el nombre de una variable lleva hasta 15 letras\n');
+  assert.equal(m.code(), 1);
+  // menor y mayor: 0 si se cumple, 1 si no, 2 si no son numeros
+  for (const [line, code] of [['menor 1 2', 0], ['menor 2 1', 1], ['menor 2 2', 1], ['mayor 2 1', 0], ['mayor 1 2', 1], ['mayor 2 2', 1],
+    ['menor -5 3', 0], ['mayor -1 -2', 0], ['menor 9 10', 0], ['mayor 10 9', 0], ['menor   3   4', 0]]) {
+    assert.equal(m.run(line), '', line);
+    assert.equal(m.code(), code, line);
+  }
+  for (const line of ['menor', 'menor 1', 'menor a 1', 'mayor 1 b', 'menor 1 2 3']) {
+    assert.equal(m.run(line), 'uso: menor A B, o mayor A B, con numeros enteros\n', line);
+    assert.equal(m.code(), 2, line);
+  }
+  // en un guion: un contador de verdad
+  assert.equal(m.run('correr suma'), '');
+  assert.equal(m.file('r'), 'suma 15 en 5 vueltas\n');
+  assert.equal(m.file('r2'), 'grande\n');
+  assert.equal(m.file('r3'), 'llego\n');
+  m.clean();
+});

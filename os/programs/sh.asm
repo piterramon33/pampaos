@@ -380,6 +380,21 @@ find_bar:
     CALL u_strcmp
     CMPI r0, 0
     JEQ do_igual
+    MOV r1, r8
+    LI r2, c_calc
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ do_calc
+    MOV r1, r8
+    LI r2, c_menor
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ do_menor
+    MOV r1, r8
+    LI r2, c_mayor
+    CALL u_strcmp
+    CMPI r0, 0
+    JEQ do_mayor
 
     ; No es un comando interno: se busca en el disco un programa con ese
     ; nombre y se ejecuta en primer plano con el resto de la linea.
@@ -582,6 +597,240 @@ do_igual:
     CMPI r0, 0
     JEQ prompt
     JMP code_one
+
+; ------------------------------------------------------------
+; Cuentas: calc NOMBRE A OP B guarda en la variable el resultado de A OP B
+; (+ - * / %, con enteros; / descarta el resto). menor A B y mayor A B son
+; condiciones: comparan como numeros.
+; ------------------------------------------------------------
+
+; num_parse: r1 = texto -> r0 = el numero, r1 = lo que sigue (pasados los
+; espacios), r2 = 0; o r2 = -1 si ahi no hay un entero. Usa r3 a r6.
+num_parse:
+    LI r0, 0
+    LI r5, 0                  ; r5 = 1 si es negativo
+    LI r6, 0                  ; r6 = digitos leidos
+    LB r3, [r1]
+    CMPI r3, '-'
+    JNE np_digit
+    LI r5, 1
+    ADDI r1, r1, 1
+np_digit:
+    LB r3, [r1]
+    CMPI r3, '0'
+    JLT np_end
+    CMPI r3, '9'
+    JGT np_end
+    CMPI r6, 10               ; mas de 10 digitos no entra en 32 bits
+    JGE np_bad
+    LI r4, 10
+    MUL r0, r0, r4
+    ADDI r3, r3, -48
+    ADD r0, r0, r3
+    ADDI r6, r6, 1
+    ADDI r1, r1, 1
+    JMP np_digit
+np_end:
+    CMPI r6, 0
+    JEQ np_bad
+    CMPI r3, 0
+    JEQ np_ok
+    CMPI r3, ' '
+    JNE np_bad
+np_space:
+    LB r3, [r1]
+    CMPI r3, ' '
+    JNE np_ok
+    ADDI r1, r1, 1
+    JMP np_space
+np_ok:
+    LI r2, 0
+    CMPI r5, 0
+    JEQ np_ret
+    LI r3, 0
+    SUB r0, r3, r0
+np_ret:
+    RET
+np_bad:
+    LI r2, -1
+    RET
+
+do_calc:
+    MOV r11, r10              ; r11 = el nombre de la variable
+    MOV r1, r10
+    CALL u_split
+    MOV r12, r0               ; r12 = la cuenta
+    LB r2, [r11]
+    CMPI r2, 0
+    JEQ calc_uso
+    CMPI r2, '0'              ; un nombre no empieza con un numero
+    JLT calc_name
+    CMPI r2, '9'
+    JLE calc_uso
+calc_name:
+    MOV r4, r11
+calc_name_loop:
+    LB r2, [r4]
+    CMPI r2, 0
+    JEQ calc_a_num
+    CALL name_char
+    CMPI r0, 0
+    JEQ calc_uso
+    ADDI r4, r4, 1
+    JMP calc_name_loop
+calc_a_num:
+    MOV r1, r12
+    CALL num_parse
+    CMPI r2, 0
+    JNE calc_num
+    LI r4, calc_a
+    SW r0, [r4]
+    LB r3, [r1]               ; el signo de la cuenta, solo y con un espacio atras
+    CMPI r3, 0
+    JEQ calc_uso
+    LI r4, calc_op
+    SW r3, [r4]
+    LB r3, [r1+1]
+    CMPI r3, ' '
+    JNE calc_uso
+    ADDI r1, r1, 1
+calc_sp:
+    LB r3, [r1]
+    CMPI r3, ' '
+    JNE calc_b_num
+    ADDI r1, r1, 1
+    JMP calc_sp
+calc_b_num:
+    CALL num_parse
+    CMPI r2, 0
+    JNE calc_num
+    LB r3, [r1]
+    CMPI r3, 0
+    JNE calc_uso
+    MOV r6, r0                ; r5 = A, r6 = B
+    LI r4, calc_a
+    LW r5, [r4]
+    LI r4, calc_op
+    LW r3, [r4]
+    CMPI r3, '+'
+    JNE calc_minus
+    ADD r5, r5, r6
+    JMP calc_put
+calc_minus:
+    CMPI r3, '-'
+    JNE calc_times
+    SUB r5, r5, r6
+    JMP calc_put
+calc_times:
+    CMPI r3, '*'
+    JNE calc_div
+    MUL r5, r5, r6
+    JMP calc_put
+calc_div:
+    CMPI r3, '/'
+    JNE calc_mod
+    CMPI r6, 0
+    JEQ calc_zero
+    DIV r5, r5, r6
+    JMP calc_put
+calc_mod:
+    CMPI r3, '%'
+    JNE calc_uso
+    CMPI r6, 0
+    JEQ calc_zero
+    MOD r5, r5, r6
+calc_put:                     ; arma "NOMBRE=RESULTADO" y lo guarda como cualquier variable
+    MOV r1, r11
+    LI r2, calcbuf
+    CALL copy
+    LI r3, '='
+    SB r3, [r2]
+    ADDI r2, r2, 1
+    CMPI r5, 0
+    JGE calc_digits
+    LI r3, '-'
+    SB r3, [r2]
+    ADDI r2, r2, 1
+    LI r3, 0
+    SUB r5, r3, r5
+    CMPI r5, 0
+    JGE calc_digits
+    LI r1, s_intmin           ; el mas negativo no tiene positivo
+    CALL copy
+    JMP calc_set
+calc_digits:
+    LI r4, calcnum+11
+    LI r3, 0
+    SB r3, [r4]
+    LI r6, 10
+calc_dg:
+    ADDI r4, r4, -1
+    MOD r3, r5, r6
+    ADDI r3, r3, '0'
+    SB r3, [r4]
+    DIV r5, r5, r6
+    CMPI r5, 0
+    JNE calc_dg
+    MOV r1, r4
+    CALL copy
+calc_set:
+    LI r8, calcbuf
+    CALL assign
+    JMP prompt
+calc_uso:
+    LI r1, s_calc_uso
+    CALL u_puts
+    JMP code_one
+calc_num:
+    LI r1, s_calc_num
+    CALL u_puts
+    JMP code_one
+calc_zero:
+    LI r1, s_calc_zero
+    CALL u_puts
+    JMP code_one
+
+do_menor:
+    LI r3, 0
+    JMP cmp_go
+do_mayor:
+    LI r3, 1
+cmp_go:
+    LI r4, calc_op
+    SW r3, [r4]
+    MOV r1, r10
+    CALL num_parse
+    CMPI r2, 0
+    JNE cmp_uso
+    LI r4, calc_a
+    SW r0, [r4]
+    LB r3, [r1]
+    CMPI r3, 0
+    JEQ cmp_uso
+    CALL num_parse
+    CMPI r2, 0
+    JNE cmp_uso
+    LB r3, [r1]
+    CMPI r3, 0
+    JNE cmp_uso
+    LI r4, calc_a
+    LW r5, [r4]
+    LI r4, calc_op
+    LW r3, [r4]
+    CMPI r3, 0
+    JNE cmp_gt
+    CMP r5, r0
+    JLT prompt
+    JMP code_one
+cmp_gt:
+    CMP r5, r0
+    JGT prompt
+    JMP code_one
+cmp_uso:
+    LI r1, s_cmp_uso
+    CALL u_puts
+    LI r2, 2                  ; ni si ni no: la cuenta esta mal escrita
+    JMP code_set
 
 ; ------------------------------------------------------------
 ; Bloques: si ORDEN / sino / fin y mientras ORDEN / fin
@@ -1967,6 +2216,14 @@ c_existe: .asciz "existe"
 c_historial: .asciz "historial"
 s_two:    .asciz "  "
 c_igual:  .asciz "igual"
+c_calc:   .asciz "calc"
+c_menor:  .asciz "menor"
+c_mayor:  .asciz "mayor"
+s_intmin: .asciz "2147483648"
+s_calc_uso:  .asciz "uso: calc NOMBRE A OP B, con OP + - * / o %: calc i $i + 1\n"
+s_calc_num:  .asciz "calc: eso no es un numero entero\n"
+s_calc_zero: .asciz "calc: no se puede dividir por cero\n"
+s_cmp_uso:   .asciz "uso: menor A B, o mayor A B, con numeros enteros\n"
 c_si:     .asciz "si"
 c_sino:   .asciz "sino"
 c_fin:    .asciz "fin"
@@ -2028,6 +2285,8 @@ s_help:
     .ascii "  correr ARCHIVO [ARGS]   ejecuta los renglones de un archivo; $1..$9 son los ARGS\n"
     .ascii "  En un guion: si ORDEN ... sino ... fin, mientras ORDEN ... fin (si no ORDEN)\n"
     .ascii "  existe RUTA, igual A B   para las condiciones; $? es el codigo de la ultima orden\n"
+    .ascii "  calc NOMBRE A OP B   guarda una cuenta en una variable: calc i $i + 1 (+ - * / %)\n"
+    .ascii "  menor A B, mayor A B   comparan dos numeros, para un si o un mientras\n"
     .ascii "  salir       termina una shell abierta con como, o la sesion\n"
     .ascii "  historial   las ultimas 16 ordenes (flecha arriba y abajo las traen de vuelta)\n"
     .ascii "Cualquier otra palabra ejecuta el programa del disco con ese nombre:\n"
@@ -2112,6 +2371,10 @@ sargc:     .word 0            ; argumentos del guion
 sargv:     .space 9*4
 sargs:     .space 64
 numbuf:    .space 8
+calc_a:    .word 0            ; calc, menor y mayor: el primer numero
+calc_op:   .word 0            ; y la cuenta
+calcnum:   .space 12
+calcbuf:   .space 84          ; "NOMBRE=RESULTADO"
 hpos:      .word 0            ; historial: cuantas para atras se esta mirando
 hhead:     .word 0            ; donde va la proxima orden
 hcount:    .word 0            ; cuantas hay
