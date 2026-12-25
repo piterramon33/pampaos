@@ -177,6 +177,7 @@ prompt_read:
     LI r8, linebuf            ; r8 = inicio de la linea
     LI r9, 0                  ; r9 = largo
     LI r11, 0                 ; r11 = 1 si alguna tecla ya no entro
+    LI r12, 0                 ; r12 = donde esta el cursor (0 a r9)
 
 read_key:
     LI r0, SYS_GETC
@@ -185,19 +186,28 @@ read_key:
     JEQ line_done
     CMPI r0, 8
     JEQ backspace
+    CMPI r0, 17               ; flecha izquierda y derecha: mueven el cursor
+    JEQ key_left
+    CMPI r0, 18
+    JEQ key_right
     CMPI r0, 19               ; flecha arriba y abajo: el historial
     JEQ hist_up
     CMPI r0, 20
     JEQ hist_down
+    CMPI r0, 127              ; suprimir: saca la letra de abajo del cursor
+    JEQ key_del
     CMPI r0, 32               ; ignora otros caracteres de control
     JLT read_key
-    CMPI r0, 127              ; y suprimir
+    CMPI r0, 127
     JGE read_key
     CMPI r9, LINE_MAX
     JGE key_over
-    ADD r2, r8, r9
+    CMP r12, r9
+    JLT key_insert
+    ADD r2, r8, r9            ; al final: se agrega y se muestra
     SB r0, [r2]
     ADDI r9, r9, 1
+    ADDI r12, r12, 1
     MOV r1, r0
     CALL u_putc               ; eco
     JMP read_key
@@ -207,12 +217,116 @@ key_over:                     ; no entra: no se muestra, y la linea no se va a e
 
 backspace:
     LI r11, 0                 ; lo que queda es lo que se ve
-    CMPI r9, 0
+    CMPI r12, 0
     JEQ read_key
-    ADDI r9, r9, -1
+    CMP r12, r9
+    JLT bs_mid
+    ADDI r9, r9, -1           ; al final: se borra la ultima
+    ADDI r12, r12, -1
     LI r1, 8
     CALL u_putc
     JMP read_key
+bs_mid:                       ; en el medio: es suprimir la de la izquierda
+    MOV r13, r9
+    SUB r13, r13, r12
+    ADDI r12, r12, -1
+    JMP del_at
+
+; Edicion en el medio del renglon. La terminal solo escribe y borra al
+; final, y entiende dos codigos que mueven el cursor sin tocar el texto: 17
+; (izquierda) y 18 (derecha). Cada cambio en el medio vuelve a dibujar el
+; renglon: lleva el cursor al final, borra todo, lo escribe de nuevo y deja
+; el cursor en su lugar.
+key_left:
+    CMPI r12, 0
+    JEQ read_key
+    ADDI r12, r12, -1
+    LI r1, 17
+    CALL u_putc
+    JMP read_key
+key_right:
+    CMP r12, r9
+    JGE read_key
+    ADDI r12, r12, 1
+    LI r1, 18
+    CALL u_putc
+    JMP read_key
+
+key_insert:                   ; r0 = la letra: corre la cola un lugar y la pone
+    MOV r13, r9
+    SUB r13, r13, r12         ; r13 = cuanto habia del cursor al final
+    MOV r10, r9               ; r10 = el largo que se ve
+    MOV r4, r9
+ki_shift:
+    CMP r4, r12
+    JLE ki_put
+    ADD r2, r8, r4
+    LB r3, [r2-1]
+    SB r3, [r2]
+    ADDI r4, r4, -1
+    JMP ki_shift
+ki_put:
+    ADD r2, r8, r12
+    SB r0, [r2]
+    ADDI r9, r9, 1
+    ADDI r12, r12, 1
+    JMP line_redraw
+
+key_del:
+    LI r11, 0
+    CMP r12, r9
+    JGE read_key
+    MOV r13, r9
+    SUB r13, r13, r12
+del_at:                       ; saca la letra que esta en r12
+    MOV r10, r9
+    MOV r4, r12
+del_shift:
+    ADDI r5, r9, -1
+    CMP r4, r5
+    JGE del_done
+    ADD r2, r8, r4
+    LB r3, [r2+1]
+    SB r3, [r2]
+    ADDI r4, r4, 1
+    JMP del_shift
+del_done:
+    ADDI r9, r9, -1
+
+; line_redraw: r13 = lo que habia del cursor al final, r10 = el largo que se
+; ve. Deja a la vista el renglon nuevo (r9 letras) con el cursor en r12.
+line_redraw:
+    CMPI r13, 0
+    JEQ lr_erase
+    LI r1, 18
+    CALL u_putc
+    ADDI r13, r13, -1
+    JMP line_redraw
+lr_erase:
+    CMPI r10, 0
+    JEQ lr_print
+    LI r1, 8
+    CALL u_putc
+    ADDI r10, r10, -1
+    JMP lr_erase
+lr_print:
+    CMP r10, r9
+    JGE lr_back
+    ADD r2, r8, r10
+    LB r1, [r2]
+    CALL u_putc
+    ADDI r10, r10, 1
+    JMP lr_print
+lr_back:
+    MOV r13, r9
+    SUB r13, r13, r12
+lr_left:
+    CMPI r13, 0
+    JEQ read_key
+    LI r1, 17
+    CALL u_putc
+    ADDI r13, r13, -1
+    JMP lr_left
 
 line_done:
     ADD r2, r8, r9
@@ -444,14 +558,22 @@ hist_down:
     ADDI r2, r2, -1
     SW r2, [r4]
 hist_show:                    ; borra lo que se ve y pone la orden de hpos
+    CMP r12, r9               ; (el cursor va al final antes de borrar)
+    JGE hs_erase
+    ADDI r12, r12, 1
+    LI r1, 18
+    CALL u_putc
+    JMP hist_show
+hs_erase:
     CMPI r9, 0
     JEQ hs_load
     ADDI r9, r9, -1
     LI r1, 8
     CALL u_putc
-    JMP hist_show
+    JMP hs_erase
 hs_load:
     LI r11, 0
+    LI r12, 0
     LI r4, hpos
     LW r1, [r4]
     CMPI r1, 0
@@ -459,6 +581,7 @@ hs_load:
     CALL hist_entry
     MOV r6, r0
 hs_copy:
+    MOV r12, r9               ; el cursor queda al final de lo traido
     LB r2, [r6]
     CMPI r2, 0
     JEQ read_key

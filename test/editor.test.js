@@ -232,9 +232,10 @@ test('editor: no abre lo que no podría guardar igual', async () => {
   assert.equal(m.file('justo'), justo);
 });
 
-test('la shell ignora las flechas y suprimir', async () => {
+// La flecha izquierda ya no se ignora: mueve el cursor (ver shell.test.js).
+test('en la shell, suprimir y la flecha derecha al final del renglon no hacen nada, ni las flechas con el historial vacio', async () => {
   const m = await machine();
-  m.say(`ho${DEL}${LEFT}${UP}la${RIGHT}${DOWN}`, 'Hola');
+  m.say(`ho${DEL}${UP}la${RIGHT}${DOWN}`, 'Hola');
 });
 
 test('el código de la página no tiene errores de sintaxis', () => {

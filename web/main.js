@@ -16,12 +16,22 @@ const keys = $('keys');
 
 const MAX_CHARS = 40_000;
 let text = '';
+let back = 0;   // cuántas letras antes del final está el cursor (el shell lo mueve con 17 y 18)
 let dirty = true;
 
+// Lo que queda del último renglón: hasta ahí puede ir el cursor.
+const lastLine = () => text.length - 1 - text.lastIndexOf('\n');
+
 function putChar(code) {
-  if (code === 8) {
+  if (code === 17) {
+    if (back < lastLine()) back++;
+  } else if (code === 18) {
+    if (back > 0) back--;
+  } else if (code === 8) {
+    back = 0; // el texto solo cambia al final
     if (text.length && text[text.length - 1] !== '\n') text = text.slice(0, -1);
   } else if (code === 10 || code >= 32) {
+    back = 0;
     text += String.fromCharCode(code);
     if (text.length > MAX_CHARS) text = text.slice(text.indexOf('\n', text.length - MAX_CHARS / 2) + 1);
   }
@@ -33,8 +43,9 @@ function render() {
   dirty = false;
   const cursor = document.createElement('span');
   cursor.className = 'cursor';
-  cursor.textContent = ' ';
-  term.replaceChildren(document.createTextNode(text), cursor);
+  const at = text.length - back;
+  cursor.textContent = back ? text[at] : ' ';
+  term.replaceChildren(document.createTextNode(text.slice(0, at)), cursor, document.createTextNode(back ? text.slice(at + 1) : ''));
   term.scrollTop = term.scrollHeight;
 }
 
@@ -342,6 +353,7 @@ function reset() {
   cpu.loadImage(system.image);
   hub.attach(cpu, 1); // con la cola de la placa vacía
   text = '';
+  back = 0;
   dirty = true;
 }
 
@@ -791,7 +803,7 @@ const ROADMAP = [
   ['done', 'Kernel en ensamblador'],
   ['done', 'Planificador de procesos'],
   ['done', 'Asignador de memoria'],
-  ['partial', 'Shell (comandos, tuberías, redirección, variables, códigos de salida y guiones con condiciones, bucles y argumentos, historial, variables heredadas y cuentas; sin editar en el medio del renglón)'],
+  ['partial', 'Shell (comandos, tuberías, redirección, variables, códigos de salida y guiones con condiciones, bucles y argumentos, historial, variables heredadas, cuentas y edición del renglón; un guion no corre otro)'],
   ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco, pantalla, ratón)'],
   ['partial', 'Sistema de archivos (con carpetas, agregar al final, escribir en el medio, achicar, solo lectura, fechas, más de un nombre por archivo, huecos, usuarios con dueño y permiso por archivo, enlaces por ruta, grupos, y claves con inicio de sesión; un solo grupo por usuario)'],
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],

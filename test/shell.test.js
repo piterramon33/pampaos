@@ -376,3 +376,60 @@ test('historial: flecha arriba y abajo traen las ordenes escritas, y historial l
   assert.equal(m.run('historial').split('\n').filter(Boolean).pop(), '16  historial');
   assert.equal(m.file('g1'), 'x\n');
 });
+
+test('el cursor se mueve por el renglon: flechas, insertar, borrar y suprimir en el medio', async () => {
+  const m = await machine();
+  const L = 17;
+  const R = 18;
+  const UP = 19;
+  const BS = 8;
+  const DEL = 127;
+  // Lo que queda a la vista en una terminal como la de la página: 8 borra la
+  // última letra, y 17 y 18 mueven el cursor sin tocar el texto.
+  const seen = (out) => {
+    let t = '';
+    for (const ch of out) {
+      const c = ch.charCodeAt(0);
+      if (c === 8) { if (t.length && t.at(-1) !== '\n') t = t.slice(0, -1); } else if (c === 10 || c >= 32) t += ch;
+    }
+    return t;
+  };
+  const raw = (...k) => {
+    m.mark = m.out.length;
+    for (const x of k) for (const c of typeof x === 'number' ? [x] : [...x].map((ch) => ch.charCodeAt(0))) m.cpu.pushKey(c);
+    return m.until((s) => s.endsWith('pampa> '), LONG).replace(/pampa> $/, '');
+  };
+  const keys = (...k) => seen(raw(...k));
+  // insertar en el medio, al principio y después de volver al final
+  assert.equal(keys('escribir a mndo', L, L, L, 'u', 10), 'escribir a mundo\n');
+  assert.equal(m.file('a'), 'mundo\n');
+  assert.equal(keys('scribir b x', ...Array(30).fill(L), 'e', 10), 'escribir b x\n'); // más a la izquierda que el principio no va
+  assert.equal(m.file('b'), 'x\n');
+  assert.equal(keys('escribir c ab', L, R, R, R, 'c', 10), 'escribir c abc\n'); // ni más a la derecha que el final
+  assert.equal(m.file('c'), 'abc\n');
+  // borrar la de la izquierda del cursor, y suprimir la de abajo
+  assert.equal(keys('escribir d holxa', L, BS, 10), 'escribir d hola\n');
+  assert.equal(m.file('d'), 'hola\n');
+  assert.equal(keys('escribir e xhola', L, L, L, L, L, DEL, 10), 'escribir e hola\n');
+  assert.equal(m.file('e'), 'hola\n');
+  assert.equal(keys('escribir f hola', DEL, DEL, 10), 'escribir f hola\n'); // al final no hay nada que suprimir
+  assert.equal(keys('xx f', L, L, BS, BS, BS, BS, BS, 'cat', R, R, R, 10), 'cat f\nhola\n'); // borrar más que lo que hay a la izquierda
+  // Enter con el cursor en el medio ejecuta el renglón entero
+  assert.equal(keys('hola', L, L, 10), `hola\n${HOLA}`);
+  // una orden traída del historial también se edita, y otra flecha arriba la reemplaza entera
+  m.run('escribir g uno');
+  assert.equal(keys(UP, L, L, L, DEL, DEL, DEL, 'dos', 10), 'escribir g dos\n');
+  assert.equal(m.file('g'), 'dos\n');
+  assert.equal(keys('zzz', L, L, UP, 10), 'escribir g dos\n');
+  // el renglón lleno no acepta más letras, tampoco en el medio
+  assert.equal(keys(`escribir h ${'z'.repeat(51)}`, L, L, 'y', 10), `escribir h ${'z'.repeat(51)}\nla linea pasa de 62 letras y no se ejecuta\n`);
+  assert.equal(m.file('h'), null);
+  // al final del renglón todo sale como siempre: sin códigos de cursor
+  assert.equal(raw('hola', 10), `hola\n${HOLA}`);
+  assert.equal(raw('holax', BS, 10), `holax\b\n${HOLA}`);
+  // y en el medio, el cursor queda donde corresponde: tantos 17 como letras a su derecha
+  const out = raw('escribir i ac', L, 'b', 10);
+  assert.equal(out.endsWith('escribir i abc\x11\n'), true);
+  assert.equal(m.file('i'), 'abc\n');
+  m.clean();
+});
