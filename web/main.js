@@ -803,7 +803,7 @@ const ROADMAP = [
   ['done', 'Kernel en ensamblador'],
   ['done', 'Planificador de procesos'],
   ['done', 'Asignador de memoria'],
-  ['partial', 'Shell (comandos, tuberías, redirección, variables, códigos de salida y guiones con condiciones, bucles y argumentos, historial, variables heredadas, cuentas y edición del renglón; un guion no corre otro)'],
+  ['partial', 'Shell (comandos, tuberías, redirección, variables, códigos de salida y guiones con condiciones, bucles y argumentos, historial, variables heredadas, cuentas, edición del renglón y guiones que corren otros; faltan funciones)'],
   ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco, pantalla, ratón)'],
   ['partial', 'Sistema de archivos (con carpetas, agregar al final, escribir en el medio, achicar, solo lectura, fechas, más de un nombre por archivo, huecos, usuarios con dueño y permiso por archivo, enlaces por ruta, grupos, y claves con inicio de sesión; un solo grupo por usuario)'],
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],

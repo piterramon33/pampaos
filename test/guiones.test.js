@@ -185,6 +185,88 @@ test('correr ARCHIVO ARGS: $1 a $9 son los argumentos; fuera de un guion, $1 que
   assert.equal(m.file('salida'), '[carla] [] [] []\n');
 });
 
+test('un guion corre otro: el de adentro tiene sus argumentos y el de afuera sigue donde estaba, con los suyos', async () => {
+  const hijo = ['escribir h_$1 [$1] [$2]', 'si igual $1 uno', '  sale 3', 'sino', '  sale 4', 'fin', ''].join('\n');
+  // el último renglón, sin fin de renglón, también corre otro guion
+  const padre = ['escribir p1 [$1] [$2]', 'correr hijo uno', 'escribir p2 [$1] [$2] $?', 'correr hijo dos tres', 'escribir p3 [$1] [$2] $?',
+    'correr nada', 'escribir p4 $?', 'correr hijo x'].join('\n');
+  // un mientras del de afuera vuelve a su renglón después de cada vuelta del de adentro
+  const vueltas = ['i=0', 'mientras menor $i 3', '  calc i $i + 1', '  correr hijo v$i', 'fin', 'escribir v $i', ''].join('\n');
+  const m = await machine({ hijo, padre, vueltas, pasa: 'correr hijo $2 $1\n' });
+  // los argumentos del de afuera se le pueden pasar al de adentro
+  assert.equal(m.run('correr pasa ana beto'), '');
+  assert.equal(m.file('h_beto'), '[beto] [ana]\n');
+  assert.equal(m.run('rm pasa'), '');
+  assert.equal(m.run('correr padre ana beto'), 'correr: no existe ese archivo\n'); // un guion que no existe no corta al que lo llama
+  assert.equal(m.file('p1'), '[ana] [beto]\n');
+  assert.equal(m.file('h_uno'), '[uno] []\n');
+  assert.equal(m.file('p2'), '[ana] [beto] 3\n'); // $? es el código con que terminó el de adentro
+  assert.equal(m.file('h_dos'), '[dos] [tres]\n');
+  assert.equal(m.file('p3'), '[ana] [beto] 4\n');
+  assert.equal(m.file('p4'), '1\n');
+  assert.equal(m.file('h_x'), '[x] []\n');
+  assert.equal(m.code(), 4);
+  assert.equal(m.run('correr vueltas'), '');
+  for (const n of [1, 2, 3]) assert.equal(m.file(`h_v${n}`), `[v${n}] []\n`);
+  assert.equal(m.file('v'), '3\n');
+  for (const g of ['hijo', 'padre', 'vueltas']) assert.equal(m.run(`rm ${g}`), '', g); // no quedó ninguno abierto
+  m.clean();
+});
+
+test('correr sirve de condición de un si o de un mientras: decide el código con que termina el guion', async () => {
+  const cond = ['si correr bien', '  escribir c1 si', 'sino', '  escribir c1 no', 'fin', 'si correr mal', '  escribir c2 si', 'sino', '  escribir c2 no', 'fin',
+    'si no correr mal', '  escribir c3 negado', 'fin', 'si correr nada', '  escribir c4 mal', 'fin', 'n=', 'mientras correr menos', '  escribir c5 $n', 'fin', 'escribir c6 $n', ''].join('\n');
+  const menos = ['n=.$n', 'si igual $n ...', '  sale 1', 'sino', '  sale 0', 'fin', ''].join('\n');
+  const m = await machine({ cond, menos, bien: 'sale 0\n', mal: 'sale 2\n' });
+  assert.equal(m.run('correr cond'), 'correr: no existe ese archivo\n');
+  assert.equal(m.file('c1'), 'si\n');
+  assert.equal(m.file('c2'), 'no\n');
+  assert.equal(m.file('c3'), 'negado\n');
+  assert.equal(m.file('c4'), null);
+  assert.equal(m.file('c5'), '..\n'); // dos vueltas: a la tercera el de adentro termina con 1
+  assert.equal(m.file('c6'), '...\n');
+  m.clean();
+});
+
+test('hasta 4 guiones uno adentro de otro; un error o Ctrl+C en el de adentro los corta a todos', async () => {
+  const m = await machine({
+    yo: 'hola >> r_yo\ncorrer yo\nescribir r_fin $?\n',
+    n1: 'correr n2\n', n2: 'correr n3\n', n3: 'correr n4\n', n4: 'wc < nota > r_wc\ncp nota r_cp\n', nota: 'uno dos\n',
+    afuera: 'correr roto\nescribir r_sigue x\n', roto: 'hola\nfin\nescribir r_roto x\n',
+    abre: 'si igual a a\n  correr sinfin\n  escribir r_abre x\nfin\n', sinfin: 'si igual a a\n  hola\n',
+    eterno2: 'correr eterno\nescribir r_no x\n', eterno: 'mientras igual a a\nfin\n',
+    gira: 'mientras igual a a\n  correr nadita\nfin\n', nadita: '# nada\n',
+  });
+  // un guion que se corre a sí mismo para en el cuarto, y los de afuera terminan
+  assert.equal(m.run('correr yo'), 'correr: hay mas de 4 guiones uno adentro de otro\n');
+  assert.equal(m.file('r_yo'), HOLA.repeat(4));
+  assert.equal(m.file('r_fin'), '0\n');
+  // con cuatro abiertos, el de más adentro todavía puede usar < y > y copiar un archivo
+  assert.equal(m.run('correr n1'), '');
+  assert.equal(m.file('r_wc'), '1 lineas, 2 palabras, 8 bytes\n');
+  assert.equal(m.file('r_cp'), 'uno dos\n');
+  // un bloque mal armado adentro corta también al de afuera
+  assert.equal(m.run('correr afuera'), `${HOLA}correr: un fin sin su si ni su mientras\n`);
+  assert.equal(m.file('r_sigue'), null);
+  assert.equal(m.file('r_roto'), null);
+  assert.equal(m.code(), 1);
+  assert.equal(m.run('correr abre'), `${HOLA}correr: falta un fin\n`);
+  assert.equal(m.file('r_abre'), null);
+  assert.equal(m.run('hola'), HOLA); // no quedó salteando ni con un bloque abierto
+  // Ctrl+C corta al de adentro y a los que lo lanzaron
+  m.start('correr eterno2');
+  m.cpu.pushKey(3);
+  assert.match(m.until((s) => s.endsWith('pampa> '), LONG), /correr: cortado con Ctrl\+C\npampa> $/);
+  assert.equal(m.code(), 130);
+  assert.equal(m.file('r_no'), null);
+  m.start('correr gira'); // entrar a otro guion no se come el Ctrl+C
+  m.cpu.pushKey(3);
+  assert.match(m.until((s) => s.endsWith('pampa> '), LONG), /correr: cortado con Ctrl\+C\npampa> $/);
+  // después de cada corte todos quedaron cerrados: se pueden borrar
+  for (const g of ['yo', 'n1', 'n2', 'n3', 'n4', 'afuera', 'roto', 'abre', 'sinfin', 'eterno2', 'eterno', 'gira', 'nadita']) assert.equal(m.run(`rm ${g}`), '', g);
+  m.clean();
+});
+
 test('existe e igual sirven de condiciones y no muestran nada', async () => {
   const m = await machine({ nota: 'x' });
   m.run('mkdir docs');

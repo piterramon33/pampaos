@@ -281,7 +281,7 @@ test('correr ejecuta los renglones de un archivo', async () => {
   const m = await machine({
     guion,
     crlf: 'hola\r\n# nada\r\nx=1\r\n',
-    anidado: 'hola\ncorrer guion\nhola\n',
+    anidado: 'hola\ncorrer crlf\nhola\n',
     largo: `hola\nescribir f ${'z'.repeat(70)}\nx=sigue\nhola`,
     vacio: '',
   });
@@ -294,7 +294,7 @@ test('correr ejecuta los renglones de un archivo', async () => {
   m.run('cd /');
   assert.equal(m.run('correr crlf'), HOLA);
   assert.equal(m.run('vars'), 'quien=saludo\nx=1\n');
-  assert.equal(m.run('correr anidado'), `${HOLA}correr: un guion no puede correr otro\n${HOLA}`);
+  assert.equal(m.run('correr anidado'), HOLA.repeat(3)); // un guion corre otro y sigue con lo suyo
   // Un renglón que no entra no se ejecuta cortado; el resto sigue.
   assert.equal(m.run('correr largo'), `${HOLA}correr: un renglon pasa de 62 letras y no se ejecuta\n${HOLA}`);
   assert.equal(m.file('f'), null);

@@ -6,8 +6,9 @@
 ; tuberias: al final se agrega un guardar, o al principio un cat.
 ; NOMBRE=TEXTO guarda una variable y $NOMBRE la pega en cualquier linea.
 ; correr ARCHIVO [ARGS] ejecuta los renglones de un archivo; en un guion hay
-; si/sino/fin y mientras/fin, y $1..$9 son sus argumentos. $? es el codigo
-; de salida de la ultima orden (0 si anduvo bien).
+; si/sino/fin y mientras/fin, y $1..$9 son sus argumentos. Un guion puede
+; correr otro, hasta NSCR uno adentro de otro. $? es el codigo de salida de
+; la ultima orden (0 si anduvo bien).
 ;
 ; Antes de mirar una linea se la copia a expbuf pegando las variables. Los
 ; signos | < > $ que estan entre comillas o despues de una barra invertida
@@ -25,6 +26,8 @@
 .equ ENV_SIZE, 528            ; lo que el kernel guarda de las variables de un proceso
 .equ NHIST, 16                ; ordenes que recuerda el historial
 .equ NBLK, 8                  ; bloques uno adentro de otro en un guion
+.equ NSCR, 4                  ; guiones uno adentro de otro (cada uno es un archivo abierto)
+.equ SC_SIZE, 140+NBLK*8      ; lo que se guarda de un guion: de script_fd a sargs
 
 start:
     PUSH r1                   ; empieza con las variables que heredo
@@ -1229,18 +1232,34 @@ blk_pop:
 blk_pop_ret:
     RET
 
-; script_stop: cierra el guion (si hay uno) y olvida sus bloques, su
-; condicion pendiente y sus argumentos. Usa r0, r1 y r4.
+; script_stop: cierra el guion (si hay uno) y los que lo lanzaron, que
+; esperan en frames, y olvida sus bloques, su condicion pendiente y sus
+; argumentos. Usa r0, r1, r4 y r5. ss_reset, que solo olvida, usa r1 y r4.
 script_stop:
     LI r4, script_fd
     LW r1, [r4]
     CMPI r1, 0
-    JLT ss_reset
+    JLT ss_frames
     LI r0, SYS_CLOSE
     SYSCALL
     LI r4, script_fd
     LI r1, -1
     SW r1, [r4]
+ss_frames:                    ; el archivo es lo primero de cada guion guardado
+    LI r4, sdepth
+    LW r5, [r4]
+    CMPI r5, 0
+    JEQ ss_reset
+    ADDI r5, r5, -1
+    SW r5, [r4]
+    LI r1, SC_SIZE
+    MUL r1, r5, r1
+    LI r4, frames
+    ADD r4, r4, r1
+    LW r1, [r4]
+    LI r0, SYS_CLOSE
+    SYSCALL
+    JMP ss_frames
 ss_reset:
     LI r1, 0
     LI r4, nblk
@@ -1253,6 +1272,52 @@ ss_reset:
     SW r1, [r4]
     LI r4, sargc
     SW r1, [r4]
+    RET
+
+; script_end: el guion que corre llego al final. Si lo lanzo otro guion, ese
+; sigue donde estaba, con sus bloques y sus argumentos, y el codigo con que
+; termino el de adentro pasa a ser el de su renglon "correr": asi decide el
+; si o el mientras que lo tenia de condicion. Usa r0 a r5.
+script_end:
+    LI r4, sdepth
+    LW r5, [r4]
+    CMPI r5, 0
+    JEQ script_stop
+    LI r4, script_fd
+    LW r1, [r4]
+    LI r0, SYS_CLOSE
+    SYSCALL
+    LI r4, sdepth
+    LW r5, [r4]
+    ADDI r5, r5, -1
+    SW r5, [r4]
+    LI r1, SC_SIZE
+    MUL r1, r5, r1
+    LI r4, frames
+    ADD r1, r4, r1
+    LI r2, script_fd
+    CALL sc_copy
+    LI r4, last_code
+    LW r2, [r4]
+    LI r4, new_code
+    SW r2, [r4]
+    LI r4, ran
+    LI r2, 1
+    SW r2, [r4]
+    RET
+
+; sc_copy: copia lo que es de un guion (SC_SIZE bytes) de r1 a r2. Usa r1,
+; r2, r3 y r5.
+sc_copy:
+    LI r5, SC_SIZE
+sc_copy_loop:
+    LW r3, [r1]
+    SW r3, [r2]
+    ADDI r1, r1, 4
+    ADDI r2, r2, 4
+    ADDI r5, r5, -4
+    CMPI r5, 0
+    JNE sc_copy_loop
     RET
 
 ; ------------------------------------------------------------
@@ -1314,7 +1379,7 @@ sl_eof:                       ; si el ultimo renglon no tiene \n, se ejecuta y e
     OR r2, r2, r3
     CMPI r2, 0
     JNE sl_open
-    CALL script_stop
+    CALL script_end
     JMP prompt
 sl_open:
     LI r1, s_sc_open
@@ -1343,22 +1408,50 @@ sl_long:                      ; un renglon cortado seria otra orden: no se ejecu
     CALL u_puts
     JMP prompt
 
+; correr desde un guion: el que lo lanza espera en frames, con su archivo
+; abierto, y sigue cuando el de adentro termina. Un error que corta un guion
+; (o Ctrl+C) los corta a todos.
 do_correr:
-    LI r4, script_fd
-    LW r4, [r4]
-    CMPI r4, 0
-    JGE correr_nested
     MOV r1, r10               ; correr ARCHIVO ARGS: los ARGS son $1..$9
     CALL u_split
     MOV r11, r0
+    LI r4, script_fd          ; desde un guion tiene que quedar lugar donde guardarlo
+    LW r4, [r4]
+    CMPI r4, 0
+    JLT correr_open
+    LI r4, sdepth
+    LW r4, [r4]
+    CMPI r4, NSCR-1
+    JGE correr_deep
+correr_open:
     MOV r1, r10
     LI r2, 0
     LI r0, SYS_OPEN
     SYSCALL
     CMPI r0, 0
     JLT correr_missing
+    MOV r12, r0
     LI r4, script_fd
-    SW r0, [r4]
+    LW r4, [r4]
+    CMPI r4, 0
+    JLT correr_first
+    LI r4, sdepth
+    LW r5, [r4]
+    ADDI r3, r5, 1
+    SW r3, [r4]
+    LI r2, SC_SIZE
+    MUL r2, r5, r2
+    LI r4, frames
+    ADD r2, r4, r2
+    LI r1, script_fd
+    CALL sc_copy
+    JMP correr_enter
+correr_first:                 ; desde el teclado: un Ctrl+C de antes no lo corta.
+    LI r0, SYS_INTR           ; Desde un guion no se borra: ese Ctrl+C es para
+    SYSCALL                   ; cortar el guion que ya estaba corriendo
+correr_enter:
+    LI r4, script_fd
+    SW r12, [r4]
     CALL ss_reset
     LI r4, script_pos
     LI r2, 0
@@ -1401,11 +1494,9 @@ ca_cut:
 ca_done:
     LI r4, sargc
     SW r6, [r4]
-    LI r0, SYS_INTR           ; un Ctrl+C de antes no corta este guion
-    SYSCALL
     JMP prompt
-correr_nested:
-    LI r1, s_sc_nested
+correr_deep:
+    LI r1, s_sc_deep
     CALL u_puts
     JMP code_one
 correr_missing:
@@ -2377,7 +2468,7 @@ s_var_full:   .asciz "no quedan variables libres (hasta 8); NOMBRE= borra una\n"
 s_rd_twice:   .asciz "una linea lleva un solo < y un solo >\n"
 s_rd_noname:  .asciz "falta el archivo despues de < o >\n"
 s_rd_missing: .asciz "no existe ese archivo\n"
-s_sc_nested:  .asciz "correr: un guion no puede correr otro\n"
+s_sc_deep:    .asciz "correr: hay mas de 4 guiones uno adentro de otro\n"
 s_sc_missing: .asciz "correr: no existe ese archivo\n"
 s_sc_long:    .asciz "correr: un renglon pasa de 62 letras y no se ejecuta\n"
 s_root:   .asciz "/"
@@ -2475,11 +2566,14 @@ in_cmd:   .space 72           ; "cat ARCHIVO" y "guardar -s ARCHIVO"
 out_cmd:  .space 80
 chbuf:    .space 4
 .align 4
-script_fd: .word -1           ; el guion que se esta corriendo, o -1
 out_app:   .word 0            ; la redireccion de salida es ">>"
 last_code: .word 0            ; $?: el codigo de salida de la ultima orden
 new_code:  .word 0            ; el de la orden que esta corriendo
 ran:       .word 0            ; 1 si corrio una orden desde el ultimo indicador
+; Lo que es del guion que esta corriendo: SC_SIZE bytes seguidos, de script_fd
+; a sargs. Cuando un guion corre otro, todo esto se copia a frames y vuelve
+; cuando el de adentro termina. Lo que se agregue aca va tambien en SC_SIZE.
+script_fd: .word -1           ; el guion que se esta corriendo, o -1
 pend:      .word 0            ; condicion que se esta evaluando: 1 si, 2 mientras
 pend_neg:  .word 0            ; 1 si tenia "no" adelante
 pend_pos:  .word 0            ; donde empieza su renglon en el guion
@@ -2493,6 +2587,8 @@ line_pos:  .word 0            ; donde empieza el renglon que se esta ejecutando
 sargc:     .word 0            ; argumentos del guion
 sargv:     .space 9*4
 sargs:     .space 64
+sdepth:    .word 0            ; guiones de afuera que esperan en frames
+frames:    .space (NSCR-1)*SC_SIZE
 numbuf:    .space 8
 calc_a:    .word 0            ; calc, menor y mayor: el primer numero
 calc_op:   .word 0            ; y la cuenta
