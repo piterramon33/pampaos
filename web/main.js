@@ -525,7 +525,10 @@ screen.addEventListener('click', (e) => {
 const SPECIAL_KEYS = { Enter: 10, Backspace: 8, Delete: 127, ArrowLeft: 17, ArrowRight: 18, ArrowUp: 19, ArrowDown: 20 };
 
 keys.addEventListener('keydown', (e) => {
-  if (Object.hasOwn(SPECIAL_KEYS, e.key)) cpu.pushKey(SPECIAL_KEYS[e.key]);
+  // Tab completa un nombre en el shell en lugar de saltar al control que
+  // sigue; con Shift, Ctrl o Alt sigue siendo del navegador, para poder salir.
+  if (e.key === 'Tab') { if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return; cpu.pushKey(9); }
+  else if (Object.hasOwn(SPECIAL_KEYS, e.key)) cpu.pushKey(SPECIAL_KEYS[e.key]);
   else if (e.key === 'Escape' && keyboardOwner()) cpu.pushKey(27);
   else if (e.key.toLowerCase() === 'c' && e.ctrlKey) cpu.pushKey(3);
   else return;
@@ -803,7 +806,7 @@ const ROADMAP = [
   ['done', 'Kernel en ensamblador'],
   ['done', 'Planificador de procesos'],
   ['done', 'Asignador de memoria'],
-  ['partial', 'Shell (comandos, tuberías, redirección, variables, códigos de salida y guiones con condiciones, bucles y argumentos, historial, variables heredadas, cuentas, edición del renglón y guiones que corren otros; faltan funciones)'],
+  ['partial', 'Shell (comandos, tuberías, redirección, variables, códigos de salida y guiones con condiciones, bucles y argumentos, historial, variables heredadas, cuentas, edición del renglón, guiones que corren otros y Tab que completa nombres; faltan funciones)'],
   ['partial', 'Máquina virtual (CPU, memoria, consola, temporizador, disco, pantalla, ratón)'],
   ['partial', 'Sistema de archivos (con carpetas, agregar al final, escribir en el medio, achicar, solo lectura, fechas, más de un nombre por archivo, huecos, usuarios con dueño y permiso por archivo, enlaces por ruta, grupos, y claves con inicio de sesión; un solo grupo por usuario)'],
   ['partial', 'Lenguaje Pampa y compilador (el compilador corre en el navegador)'],

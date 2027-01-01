@@ -51,7 +51,7 @@
                       ; 1 clic en (a, b), 2 boton numero a, 3 tecla a, 0 nada todavia, -1 la ventana ya no existe
 
 .equ SYS_WKEYS, 29    ; r1 = ventana, r2 = 1 pide el teclado, 0 lo deja. Las teclas llegan como evento 3 (a = tecla):
-                      ; 8 borrar, 10 Enter, 17 a 20 flechas (izquierda, derecha, arriba, abajo), 127 suprimir
+                      ; 8 borrar, 9 Tab, 10 Enter, 17 a 20 flechas (izquierda, derecha, arriba, abajo), 127 suprimir
 
 ; SYS_SPAWN acepta en r2 un texto de argumentos (hasta 63 caracteres) o 0.
 ; Todo programa arranca con r1 apuntando a sus argumentos.

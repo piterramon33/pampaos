@@ -433,3 +433,83 @@ test('el cursor se mueve por el renglon: flechas, insertar, borrar y suprimir en
   assert.equal(m.file('i'), 'abc\n');
   m.clean();
 });
+
+test('Tab completa el nombre de una orden, de un archivo o de una carpeta', async () => {
+  const m = await machine({ nota1: 'uno\n', nota2: 'dos\n', saludo: 'hola\n' });
+  const T = 9;
+  const L = 17;
+  const seen = (out) => {
+    let t = '';
+    for (const ch of out) {
+      const c = ch.charCodeAt(0);
+      if (c === 8) { if (t.length && t.at(-1) !== '\n') t = t.slice(0, -1); } else if (c === 10 || c >= 32) t += ch;
+    }
+    return t;
+  };
+  // Escribe teclas y devuelve lo que quedó a la vista hasta el indicador (de la shell que sea).
+  const push = (...k) => { for (const x of k) for (const c of typeof x === 'number' ? [x] : [...x].map((ch) => ch.charCodeAt(0))) m.cpu.pushKey(c); };
+  const keys = (...k) => {
+    m.mark = m.out.length;
+    push(...k);
+    return seen(m.until((s) => s.endsWith('pampa> ') || s.endsWith('ana> '), LONG)).replace(/(\/\S* )?(pampa|ana)> $/, '');
+  };
+  // una orden: un programa del disco o una interna; queda con su espacio atrás
+  assert.equal(keys('ho', T, 10), `hola \n${HOLA}`);
+  assert.equal(keys('hist', T, 10), 'historial \n1  hola \n2  historial \n');
+  // un archivo: completo si coincide uno solo, y sin espacio (le llegaría al programa pegado al nombre)
+  assert.equal(keys('cat sal', T, 10), 'cat saludo\nhola\n');
+  // si coinciden varios se agrega lo que tienen en común, y se sigue escribiendo
+  assert.equal(keys('cat no', T, '1', 10), 'cat nota1\nuno\n');
+  assert.equal(keys('cat no', T, T, T, '2', 10), 'cat nota2\ndos\n'); // más Tab no agrega nada
+  // nada coincide, o no hay nada escrito: el renglón no cambia
+  assert.equal(keys('cat zz', T, 10), 'cat zz\nno existe ese archivo\n');
+  assert.equal(keys(T, 'hola', 10), `hola\n${HOLA}`);
+  // atrás de una barra vertical también va una orden, pero no una interna
+  assert.equal(keys('cat saludo | w', T, 10), 'cat saludo | wc \n1 lineas, 1 palabras, 5 bytes\n');
+  assert.equal(keys('cat saludo | hist', T, 10).startsWith('cat saludo | hist\n'), true);
+  // una carpeta lleva su barra, y se sigue por adentro; una ruta desde la raíz también
+  m.run('mkdir docs');
+  m.run('escribir docs/nube x');
+  assert.equal(keys('cat do', T, 'nu', T, 10), 'cat docs/nube\nx\n');
+  assert.equal(keys('cat /sal', T, 10), 'cat /saludo\nhola\n');
+  // desde otra carpeta: las órdenes salen de la raíz y los archivos de donde se está, y la shell no se mueve
+  m.run('cd docs');
+  assert.equal(keys('ho', T, 10), `hola \n${HOLA}`);
+  assert.equal(keys('cat nu', T, 10), 'cat nube\nx\n');
+  assert.equal(keys('cat sal', T, 10), 'cat sal\nno existe ese archivo\n'); // saludo está en la raíz
+  assert.equal(keys('cat ../no', T, '2', 10), 'cat ../nota2\ndos\n');
+  assert.equal(m.run('ls'), 'nube                2 bytes\n');
+  assert.equal(m.out.endsWith('/docs pampa> '), true);
+  m.run('cd');
+  // con el cursor en el medio, lo que se completa entra ahí
+  assert.equal(keys('cat sal | wc', L, L, L, L, L, T, 10), 'cat saludo | wc\n1 lineas, 1 palabras, 5 bytes\n');
+  // si lo que falta no entra en el renglón no se agrega nada, y el renglón se ejecuta igual
+  assert.equal(keys(`escribir largo ${'z'.repeat(41)} sal`, T, 10), `escribir largo ${'z'.repeat(41)} sal\n`);
+  assert.equal(m.file('largo'), `${'z'.repeat(41)} sal\n`);
+  // a un programa que lee el teclado el Tab le llega como una tecla más (la 9): bd la toma como un espacio
+  m.mark = m.out.length;
+  push('bd', 10);
+  m.until((s) => s.endsWith('bd> '), LONG);
+  m.mark = m.out.length;
+  push('ver', T, 'nada', 10);
+  assert.equal(m.until((s) => s.endsWith('bd> '), LONG).startsWith('ver nada\n'), true);
+  assert.equal(keys('salir', 10), 'salir\n');
+  // en una carpeta privada de otro no se ve nada, y quien está parado en una no se mueve de ahí
+  m.run('mkdir priv');
+  m.run('escribir priv/secreto x');
+  m.run('permiso priv privado');
+  m.run('usuario ana');
+  m.run('cd priv');
+  assert.equal(keys('como ana', 10), 'como ana\n');
+  assert.equal(m.out.endsWith('/priv ana> '), true);
+  assert.equal(keys('se', T, 10).startsWith('se\n'), true);
+  assert.equal(keys('cat /sal', T, 10).startsWith('cat /sal\n'), true); // sin poder volver, no va a mirar a otra carpeta
+  assert.equal(keys('exis', T, '/saludo', 10), 'existe /saludo\n'); // las internas no dependen de la carpeta
+  assert.equal(m.out.endsWith('/priv ana> '), true);
+  assert.equal(keys('cd', 10), 'cd\n');
+  assert.equal(keys('cat priv/se', T, 10).startsWith('cat priv/se\n'), true);
+  assert.equal(keys('ho', T, 10), `hola \n${HOLA}`);
+  assert.equal(keys('salir', 10), 'salir\n');
+  m.run('cd');
+  m.clean();
+});

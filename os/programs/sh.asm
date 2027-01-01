@@ -181,12 +181,29 @@ prompt_read:
     LI r9, 0                  ; r9 = largo
     LI r11, 0                 ; r11 = 1 si alguna tecla ya no entro
     LI r12, 0                 ; r12 = donde esta el cursor (0 a r9)
+    LI r4, tabq
+    SW r2, [r4]
 
 read_key:
+    LI r4, tabq               ; lo que completo Tab se escribe solo, letra por
+    LW r2, [r4]               ; letra, como si se lo tecleara
+    CMPI r2, 0
+    JEQ rk_getc
+    LB r0, [r2]
+    CMPI r0, 0
+    JEQ rk_tab_end
+    ADDI r2, r2, 1
+    SW r2, [r4]
+    JMP rk_char
+rk_tab_end:
+    SW r0, [r4]
+rk_getc:
     LI r0, SYS_GETC
     SYSCALL
     CMPI r0, 10
     JEQ line_done
+    CMPI r0, 9                ; Tab: completa el nombre que se empezo a escribir
+    JEQ key_tab
     CMPI r0, 8
     JEQ backspace
     CMPI r0, 17               ; flecha izquierda y derecha: mueven el cursor
@@ -203,6 +220,7 @@ read_key:
     JLT read_key
     CMPI r0, 127
     JGE read_key
+rk_char:
     CMPI r9, LINE_MAX
     JGE key_over
     CMP r12, r9
@@ -330,6 +348,292 @@ lr_left:
     CALL u_putc
     ADDI r13, r13, -1
     JMP lr_left
+
+; ------------------------------------------------------------
+; Tab completa la palabra que esta a la izquierda del cursor. La primera
+; palabra del renglon es una orden: se busca entre las internas, lo que hay en
+; la raiz (donde estan los programas) y lo de la carpeta actual; atras de una
+; barra vertical, lo mismo sin las internas; las demas palabras son archivos
+; de la carpeta actual. Con una barra en la palabra ("docs/no") se busca solo
+; en esa carpeta. Si coincide un solo nombre se completa entero, con una barra
+; atras si es una carpeta y un espacio si es una orden; si coinciden varios,
+; se agrega lo que tienen en comun. Lo que se agrega lo saca read_key de tabq, asi que
+; entra igual que una letra tecleada (tambien en el medio del renglon).
+; SYS_READDIR solo muestra la carpeta actual: para mirar otra hay que ir y
+; volver, y no se va si despues no se puede volver.
+key_tab:
+    MOV r4, r12               ; r4 = donde empieza la palabra
+kt_back:
+    CMPI r4, 0
+    JEQ kt_word
+    ADD r2, r8, r4
+    LB r3, [r2-1]
+    CMPI r3, ' '
+    JEQ kt_word
+    CMPI r3, '|'
+    JEQ kt_word
+    CMPI r3, '<'
+    JEQ kt_word
+    CMPI r3, '>'
+    JEQ kt_word
+    ADDI r4, r4, -1
+    JMP kt_back
+kt_word:
+    LI r6, 1                  ; r6 = 1 la primera palabra, 2 atras de una barra, 0 otra
+    MOV r5, r4
+kt_first:
+    CMPI r5, 0
+    JEQ kt_kind
+    ADD r2, r8, r5
+    LB r3, [r2-1]
+    ADDI r5, r5, -1
+    CMPI r3, ' '
+    JEQ kt_first
+    LI r6, 2
+    CMPI r3, '|'
+    JEQ kt_kind
+    LI r6, 0
+kt_kind:
+    LI r2, tabcmd
+    SW r6, [r2]
+    MOV r5, r12               ; r5 = donde empieza el nombre: atras de la ultima barra
+kt_slash:
+    CMP r5, r4
+    JLE kt_split
+    ADD r2, r8, r5
+    LB r3, [r2-1]
+    CMPI r3, '/'
+    JEQ kt_split
+    ADDI r5, r5, -1
+    JMP kt_slash
+kt_split:
+    SUB r3, r12, r5           ; un nombre tiene hasta 19 letras
+    CMPI r3, 19
+    JGT read_key
+    LI r7, tabplen
+    SW r3, [r7]
+    LI r7, tabpre             ; lo escrito del nombre
+    MOV r2, r5
+kt_cp_pre:
+    CMP r2, r12
+    JGE kt_cp_pre_end
+    ADD r3, r8, r2
+    LB r3, [r3]
+    SB r3, [r7]
+    ADDI r7, r7, 1
+    ADDI r2, r2, 1
+    JMP kt_cp_pre
+kt_cp_pre_end:
+    LI r3, 0
+    SB r3, [r7]
+    LI r7, tabdir             ; y la carpeta, si la palabra trae una
+    MOV r2, r4
+kt_cp_dir:
+    CMP r2, r5
+    JGE kt_cp_dir_end
+    ADD r3, r8, r2
+    LB r3, [r3]
+    SB r3, [r7]
+    ADDI r7, r7, 1
+    ADDI r2, r2, 1
+    JMP kt_cp_dir
+kt_cp_dir_end:
+    LI r3, 0
+    SB r3, [r7]
+    SUB r2, r5, r4            ; "docs/" es la carpeta docs; "/" sola es la raiz
+    CMPI r2, 2
+    JLT kt_scan
+    SB r3, [r7-1]
+kt_scan:
+    LI r2, tabn
+    LI r3, 0
+    SW r3, [r2]
+    LI r2, tabdir
+    LB r3, [r2]
+    CMPI r3, 0
+    JNE kt_in_dir
+    LI r2, tabcmd
+    LW r3, [r2]
+    CMPI r3, 0
+    JEQ kt_here
+    CMPI r3, 1
+    JNE kt_root
+    LI r10, tab_cmds          ; las ordenes internas
+kt_cmds:
+    LW r1, [r10]
+    CMPI r1, 0
+    JEQ kt_root
+    LI r2, 1
+    CALL tab_take
+    ADDI r10, r10, 4
+    JMP kt_cmds
+kt_root:
+    CALL tab_home
+    CMPI r0, 0
+    JNE kt_here
+    LI r1, cwdbuf
+    LB r2, [r1+1]
+    CMPI r2, 0
+    JEQ kt_here               ; ya esta en la raiz
+    LI r1, s_root
+    CALL tab_visit
+kt_here:
+    CALL tab_list
+    JMP kt_apply
+kt_in_dir:
+    CALL tab_home
+    CMPI r0, 0
+    JNE read_key
+    LI r1, tabdir
+    CALL tab_visit
+kt_apply:
+    LI r2, tabn
+    LW r3, [r2]
+    CMPI r3, 0
+    JEQ read_key
+    LI r1, tabbuf
+    CALL u_strlen
+    LI r2, tabn
+    LW r3, [r2]
+    CMPI r3, 1
+    JNE kt_fit
+    LI r4, tabbuf             ; uno solo: una carpeta lleva su barra, y una orden
+    ADD r4, r4, r0            ; un espacio. Un archivo no: ese espacio le llegaria
+    LI r5, '/'                ; al programa pegado al nombre
+    LI r2, tabkind
+    LW r2, [r2]
+    CMPI r2, 2
+    JEQ kt_suffix
+    LI r5, ' '
+    LI r2, tabcmd
+    LW r2, [r2]
+    CMPI r2, 0
+    JEQ kt_fit
+kt_suffix:
+    SB r5, [r4]
+    LI r5, 0
+    SB r5, [r4+1]
+    ADDI r0, r0, 1
+kt_fit:
+    LI r2, tabplen
+    LW r2, [r2]
+    SUB r0, r0, r2            ; r0 = cuantas letras se agregan
+    CMPI r0, 0
+    JLE read_key
+    ADD r3, r9, r0            ; si no entra entero no se agrega nada: un renglon
+    CMPI r3, LINE_MAX         ; cortado no se ejecutaria
+    JGT read_key
+    LI r3, tabbuf
+    ADD r3, r3, r2
+    LI r4, tabq
+    SW r3, [r4]
+    JMP read_key
+
+; tab_home: deja en cwdbuf la carpeta actual y prueba que se pueda volver a
+; ella. Devuelve 0 en r0 si se puede.
+tab_home:
+    LI r1, cwdbuf
+    LI r0, SYS_GETCWD
+    SYSCALL
+    CMPI r0, 0
+    JNE th_ret
+    LI r1, cwdbuf
+    LI r0, SYS_CHDIR
+    SYSCALL
+th_ret:
+    RET
+
+; tab_visit: junta los nombres de la carpeta en r1 y vuelve a la de cwdbuf.
+tab_visit:
+    LI r0, SYS_CHDIR
+    SYSCALL
+    CMPI r0, 0
+    JNE tv_ret
+    CALL tab_list
+    LI r1, cwdbuf
+    LI r0, SYS_CHDIR
+    SYSCALL
+tv_ret:
+    RET
+
+; tab_list: le pasa a tab_take cada nombre de la carpeta actual.
+tab_list:
+    LI r10, 0
+tl_loop:
+    MOV r1, r10
+    LI r2, tabent
+    LI r0, SYS_READDIR
+    SYSCALL
+    CMPI r0, 0
+    JLT tl_ret
+    ADDI r10, r10, 1
+    CMPI r0, 0                ; una entrada vacia, o de otra carpeta
+    JEQ tl_loop
+    CMPI r0, 3
+    JEQ tl_loop
+    MOV r2, r0
+    LI r1, tabent
+    CALL tab_take
+    JMP tl_loop
+tl_ret:
+    RET
+
+; tab_take: r1 = un nombre, r2 = 2 si es una carpeta. Si empieza con lo
+; escrito (tabpre), entra en la cuenta: tabbuf queda con lo que tienen en
+; comun los que van. El mismo nombre dos veces (en la raiz y aca) cuenta una.
+; Usa r1 a r6.
+tab_take:
+    LI r3, tabpre
+    MOV r4, r1
+tt_pre:
+    LB r5, [r3]
+    CMPI r5, 0
+    JEQ tt_match
+    LB r6, [r4]
+    CMP r5, r6
+    JNE tt_ret
+    ADDI r3, r3, 1
+    ADDI r4, r4, 1
+    JMP tt_pre
+tt_match:
+    LI r3, tabn
+    LW r4, [r3]
+    CMPI r4, 0
+    JNE tt_more
+    LI r4, 1                  ; el primero: se copia entero
+    SW r4, [r3]
+    LI r3, tabkind
+    SW r2, [r3]
+    LI r3, tabbuf
+tt_copy:
+    LB r5, [r1]
+    SB r5, [r3]
+    ADDI r1, r1, 1
+    ADDI r3, r3, 1
+    CMPI r5, 0
+    JNE tt_copy
+    RET
+tt_more:
+    LI r3, tabbuf
+tt_lcp:
+    LB r5, [r3]
+    LB r6, [r1]
+    CMP r5, r6
+    JNE tt_cut
+    CMPI r5, 0
+    JEQ tt_ret                ; el mismo nombre otra vez
+    ADDI r3, r3, 1
+    ADDI r1, r1, 1
+    JMP tt_lcp
+tt_cut:
+    LI r5, 0
+    SB r5, [r3]
+    LI r3, tabn
+    LW r4, [r3]
+    ADDI r4, r4, 1
+    SW r4, [r3]
+tt_ret:
+    RET
 
 line_done:
     ADD r2, r8, r9
@@ -2503,6 +2807,7 @@ s_help:
     .ascii "  menor A B, mayor A B   comparan dos numeros, para un si o un mientras\n"
     .ascii "  salir       termina una shell abierta con como, o la sesion\n"
     .ascii "  historial   las ultimas 16 ordenes (flecha arriba y abajo las traen de vuelta)\n"
+    .ascii "  Tab completa el nombre de una orden o de un archivo que se empezo a escribir\n"
     .ascii "Cualquier otra palabra ejecuta el programa del disco con ese nombre:\n"
     .ascii "  ls [CARPETA]       archivos y carpetas de donde estas\n"
     .ascii "  cat ARCHIVO        muestra un archivo\n"
@@ -2594,6 +2899,17 @@ calc_a:    .word 0            ; calc, menor y mayor: el primer numero
 calc_op:   .word 0            ; y la cuenta
 calcnum:   .space 12
 calcbuf:   .space 84          ; "NOMBRE=RESULTADO"
+tabq:      .word 0            ; Tab: lo que falta escribir de lo que completo, o 0
+tabcmd:    .word 0            ; la palabra es una orden (1), va atras de una barra (2), o no
+tabplen:   .word 0            ; cuantas letras del nombre estan escritas
+tabn:      .word 0            ; cuantos nombres coinciden
+tabkind:   .word 0            ; 2 si el primero que coincide es una carpeta
+tabpre:    .space 20          ; lo escrito del nombre
+tabbuf:    .space 24          ; lo que tienen en comun los que coinciden
+tabent:    .space 24          ; una entrada de SYS_READDIR
+tabdir:    .space 64          ; la carpeta donde se busca
+tab_cmds:  .word c_ayuda, c_ps, c_mem, c_tics, c_bg, c_matar, c_cd, c_vars, c_correr, c_salir
+           .word c_existe, c_historial, c_igual, c_calc, c_menor, c_mayor, 0
 hpos:      .word 0            ; historial: cuantas para atras se esta mirando
 hhead:     .word 0            ; donde va la proxima orden
 hcount:    .word 0            ; cuantas hay
