@@ -456,8 +456,13 @@ test('Tab completa el nombre de una orden, de un archivo o de una carpeta', asyn
   // una orden: un programa del disco o una interna; queda con su espacio atrás
   assert.equal(keys('ho', T, 10), `hola \n${HOLA}`);
   assert.equal(keys('hist', T, 10), 'historial \n1  hola \n2  historial \n');
-  // un archivo: completo si coincide uno solo, y sin espacio (le llegaría al programa pegado al nombre)
-  assert.equal(keys('cat sal', T, 10), 'cat saludo\nhola\n');
+  // un archivo: completo si coincide uno solo, también con su espacio atrás
+  assert.equal(keys('cat sal', T, 10), 'cat saludo \nhola\n');
+  // después de una flecha también va un archivo
+  assert.equal(keys('wc < sal', T, 10), 'wc < saludo \n1 lineas, 1 palabras, 5 bytes\n');
+  assert.equal(keys('hola > sal', T, 10), 'hola > saludo \n');
+  assert.equal(m.file('saludo'), HOLA);
+  m.run('escribir saludo hola');
   // si coinciden varios se agrega lo que tienen en común, y se sigue escribiendo
   assert.equal(keys('cat no', T, '1', 10), 'cat nota1\nuno\n');
   assert.equal(keys('cat no', T, T, T, '2', 10), 'cat nota2\ndos\n'); // más Tab no agrega nada
@@ -470,19 +475,20 @@ test('Tab completa el nombre de una orden, de un archivo o de una carpeta', asyn
   // una carpeta lleva su barra, y se sigue por adentro; una ruta desde la raíz también
   m.run('mkdir docs');
   m.run('escribir docs/nube x');
-  assert.equal(keys('cat do', T, 'nu', T, 10), 'cat docs/nube\nx\n');
-  assert.equal(keys('cat /sal', T, 10), 'cat /saludo\nhola\n');
+  assert.equal(keys('cat do', T, 'nu', T, 10), 'cat docs/nube \nx\n');
+  assert.equal(keys('cat /sal', T, 10), 'cat /saludo \nhola\n');
   // desde otra carpeta: las órdenes salen de la raíz y los archivos de donde se está, y la shell no se mueve
   m.run('cd docs');
   assert.equal(keys('ho', T, 10), `hola \n${HOLA}`);
-  assert.equal(keys('cat nu', T, 10), 'cat nube\nx\n');
+  assert.equal(keys('cat nu', T, 10), 'cat nube \nx\n');
   assert.equal(keys('cat sal', T, 10), 'cat sal\nno existe ese archivo\n'); // saludo está en la raíz
   assert.equal(keys('cat ../no', T, '2', 10), 'cat ../nota2\ndos\n');
   assert.equal(m.run('ls'), 'nube                2 bytes\n');
   assert.equal(m.out.endsWith('/docs pampa> '), true);
   m.run('cd');
-  // con el cursor en el medio, lo que se completa entra ahí
+  // con el cursor en el medio, lo que se completa entra ahí; si a la derecha ya hay un espacio no se agrega otro
   assert.equal(keys('cat sal | wc', L, L, L, L, L, T, 10), 'cat saludo | wc\n1 lineas, 1 palabras, 5 bytes\n');
+  assert.equal(keys('cat salx', L, T, 10).startsWith('cat saludo x\n'), true);
   // si lo que falta no entra en el renglón no se agrega nada, y el renglón se ejecuta igual
   assert.equal(keys(`escribir largo ${'z'.repeat(41)} sal`, T, 10), `escribir largo ${'z'.repeat(41)} sal\n`);
   assert.equal(m.file('largo'), `${'z'.repeat(41)} sal\n`);
@@ -511,5 +517,32 @@ test('Tab completa el nombre de una orden, de un archivo o de una carpeta', asyn
   assert.equal(keys('ho', T, 10), `hola \n${HOLA}`);
   assert.equal(keys('salir', 10), 'salir\n');
   m.run('cd');
+  m.clean();
+});
+
+test('los espacios del final del renglón no le llegan a la orden', async () => {
+  const guion = ['cat saludo ', 'si existe saludo  ', '  escribir r esta ', 'sino', '  escribir r falta', 'fin', ''].join('\n');
+  const m = await machine({ saludo: 'hola\n', guion });
+  // a un programa: antes el espacio le llegaba pegado al nombre del archivo
+  assert.equal(m.run('cat saludo '), 'hola\n');
+  assert.equal(m.run('cat saludo     '), 'hola\n');
+  assert.equal(m.run('cat saludo'), 'hola\n');
+  // a una orden interna
+  m.run('mkdir docs');
+  assert.equal(m.run('cd docs '), '');
+  assert.equal(m.out.endsWith('/docs pampa> '), true);
+  assert.equal(m.run('cd '), '');
+  assert.equal(m.out.endsWith('\npampa> '), true);
+  // en un guion, en una orden y en la condición de un si
+  assert.equal(m.run('correr guion '), 'hola\n');
+  assert.equal(m.file('r'), 'esta\n');
+  // lo que se escribe pierde ese espacio; el valor de una variable lo conserva
+  m.run('escribir a uno ');
+  assert.equal(m.file('a'), 'uno\n');
+  m.run('v=dos ');
+  m.run('escribir b [$v]');
+  assert.equal(m.file('b'), '[dos ]\n');
+  // un renglón que queda en blanco no es una orden
+  assert.equal(m.run('$nada  '), '');
   m.clean();
 });

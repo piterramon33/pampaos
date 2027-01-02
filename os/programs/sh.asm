@@ -498,16 +498,18 @@ kt_apply:
     CMPI r3, 1
     JNE kt_fit
     LI r4, tabbuf             ; uno solo: una carpeta lleva su barra, y una orden
-    ADD r4, r4, r0            ; un espacio. Un archivo no: ese espacio le llegaria
-    LI r5, '/'                ; al programa pegado al nombre
+    ADD r4, r4, r0            ; o un archivo un espacio, salvo que a la derecha
+    LI r5, '/'                ; del cursor ya haya uno
     LI r2, tabkind
     LW r2, [r2]
     CMPI r2, 2
     JEQ kt_suffix
     LI r5, ' '
-    LI r2, tabcmd
-    LW r2, [r2]
-    CMPI r2, 0
+    CMP r12, r9
+    JGE kt_suffix
+    ADD r2, r8, r12
+    LB r2, [r2]
+    CMPI r2, ' '
     JEQ kt_fit
 kt_suffix:
     SB r5, [r4]
@@ -731,6 +733,26 @@ find_bar:
     JNE find_bar
     MOV r1, r8
     CALL unmark
+
+    ; Los espacios del final no son parte de la orden: sin esto le llegarian
+    ; al programa pegados al ultimo argumento. En una tuberia los saca pl_trim.
+    MOV r1, r8
+    CALL u_strlen
+    ADD r2, r8, r0
+hl_trim:
+    CMP r2, r8
+    JLE hl_trimmed
+    ADDI r2, r2, -1
+    LB r3, [r2]
+    CMPI r3, ' '
+    JNE hl_trimmed
+    LI r3, 0
+    SB r3, [r2]
+    JMP hl_trim
+hl_trimmed:
+    LB r2, [r8]               ; eran todos espacios: no hay orden
+    CMPI r2, 0
+    JEQ prompt
 
     ; Corta la linea en el primer espacio: r8 = comando, r10 = argumentos.
     MOV r1, r8
